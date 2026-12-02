@@ -8,6 +8,7 @@ import { PMS_API_URL, broadcastCrossDeviceSync, pushHotelInventoryViaBackend } f
 import { compareCategoryNames, compareRoomsByCategoryAndNumber } from '../utils/roomSort';
 import { playBookingBellSound } from '../utils/audioAlert';
 import { getLocalTodayStr, normalizeRoomNum, extractReservationRoomNum, resolveRoomTodayState } from '../utils/roomState';
+import { isBookingComSource, isCancelledReservation } from '../utils/bookingHelpers';
 
 const RESERVATION_PAGE_SIZE = 200;
 const FOLIO_PAGE_SIZE = 200;
@@ -363,7 +364,7 @@ export function DashboardProvider({ children }) {
             .order('room_number'),
           supabase
             .from('reservations')
-            .select('id, hotel_id, guest, guest_email, guest_phone, guest_id_type, guest_id_number, guest_id_city, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, source, amount, paid, advance_paid, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, notes')
+            .select('id, hotel_id, guest, guest_email, guest_phone, guest_country, guest_id_type, guest_id_number, guest_id_city, vip_tier, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, source, amount, paid, advance_paid, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, notes, special_requests, driver_name, driver_phone, has_id_photo')
             .eq('hotel_id', hotelId)
             .order('created_at', { ascending: false })
             .range(0, RESERVATION_PAGE_SIZE - 1),
@@ -495,46 +496,70 @@ export function DashboardProvider({ children }) {
 
       if (!resRes?.error && Array.isArray(resRes?.data)) {
         const hotelRes = resRes.data;
-        setReservations(hotelRes.map(r => ({
-          id: r.id,
-          hotelId: r.hotel_id || hotelId,
-          guest: r.guest,
-          guestEmail: r.guest_email || '',
-          guest_email: r.guest_email || '',
-          guestPhone: r.guest_phone || '',
-          guest_phone: r.guest_phone || '',
-          room: r.room,
-          room_number: r.room_number || (String(r.room || '').match(/\b(\d+)\b/)?.[1] || ''),
-          room_type: r.room_type || '',
-          checkIn: r.check_in,
-          check_in: r.check_in,
-          checkOut: r.check_out,
-          check_out: r.check_out,
-          actualCheckInTime: r.actual_check_in_time || '',
-          actual_check_in_time: r.actual_check_in_time || '',
-          actualCheckOutTime: r.actual_check_out_time || '',
-          actual_check_out_time: r.actual_check_out_time || '',
-          expectedCheckOutTime: r.expected_check_out_time || '',
-          expected_check_out_time: r.expected_check_out_time || '',
-          idType: r.guest_id_type || '',
-          idNumber: r.guest_id_number || '',
-          idCity: r.guest_id_city || '',
-          source: r.source || 'Direct',
-          amount: Number(r.amount) || 0,
-          total: Number(r.amount) || 0,
-          paid: Number(r.paid) || (r.payment === 'PAID' ? Number(r.amount) || 0 : 0),
-          paymentMode: r.payment_mode || 'UPI',
-          payment_mode: r.payment_mode || 'UPI',
-          status: r.status || 'CONFIRMED',
-          payment: r.payment || 'PENDING',
-          createdAt: r.created_at,
-          created_at: r.created_at,
-          ratePlan: r.rate_plan || 'EP - Room Only',
-          rate_plan: r.rate_plan || 'EP - Room Only',
-          adults: Number(r.adults) || 2,
-          children: Number(r.children) || 0,
-          notes: r.notes || ''
-        })));
+        setReservations(hotelRes.map(r => {
+          const amountNum = Number(r.amount) || 0;
+          const paidNum = Number(r.paid) || (r.payment === 'PAID' ? amountNum : 0);
+          return {
+            id: r.id,
+            hotelId: r.hotel_id || hotelId,
+            guest: r.guest,
+            guestEmail: r.guest_email || '',
+            guest_email: r.guest_email || '',
+            guestPhone: r.guest_phone || '',
+            guest_phone: r.guest_phone || '',
+            guestCountry: r.guest_country || 'India',
+            guest_country: r.guest_country || 'India',
+            vipTier: r.vip_tier || 'Regular',
+            vip_tier: r.vip_tier || 'Regular',
+            room: r.room,
+            room_number: r.room_number || (String(r.room || '').match(/\b(\d+)\b/)?.[1] || ''),
+            room_type: r.room_type || '',
+            checkIn: r.check_in,
+            check_in: r.check_in,
+            checkOut: r.check_out,
+            check_out: r.check_out,
+            actualCheckInTime: r.actual_check_in_time || '',
+            actual_check_in_time: r.actual_check_in_time || '',
+            actualCheckOutTime: r.actual_check_out_time || '',
+            actual_check_out_time: r.actual_check_out_time || '',
+            expectedCheckOutTime: r.expected_check_out_time || '',
+            expected_check_out_time: r.expected_check_out_time || '',
+            idType: r.guest_id_type || '',
+            guest_id_type: r.guest_id_type || '',
+            idNumber: r.guest_id_number || '',
+            guest_id_number: r.guest_id_number || '',
+            idCity: r.guest_id_city || '',
+            guest_id_city: r.guest_id_city || '',
+            organisation: r.organisation || '',
+            gstin: r.gstin || '',
+            billingMode: r.billing_mode || 'Guest Direct',
+            billing_mode: r.billing_mode || 'Guest Direct',
+            source: r.source || 'Direct',
+            amount: amountNum,
+            total: amountNum,
+            paid: paidNum,
+            due: Math.max(0, amountNum - paidNum),
+            paymentMode: r.payment_mode || 'UPI',
+            payment_mode: r.payment_mode || 'UPI',
+            status: r.status || 'CONFIRMED',
+            payment: r.payment || 'PENDING',
+            createdAt: r.created_at,
+            created_at: r.created_at,
+            ratePlan: r.rate_plan || 'EP - Room Only',
+            rate_plan: r.rate_plan || 'EP - Room Only',
+            adults: Number(r.adults) || 2,
+            children: Number(r.children) || 0,
+            notes: r.notes || '',
+            specialRequests: r.special_requests || '',
+            special_requests: r.special_requests || '',
+            driverName: r.driver_name || '',
+            driver_name: r.driver_name || '',
+            driverPhone: r.driver_phone || '',
+            driver_phone: r.driver_phone || '',
+            hasIdPhoto: Boolean(r.has_id_photo),
+            has_id_photo: Boolean(r.has_id_photo)
+          };
+        }));
         setHasMoreReservations(hotelRes.length >= RESERVATION_PAGE_SIZE);
         tablesFound = true;
       }
@@ -690,51 +715,75 @@ export function DashboardProvider({ children }) {
       const to = from + RESERVATION_PAGE_SIZE - 1;
       const { data, error } = await supabase
         .from('reservations')
-        .select('id, hotel_id, guest, guest_email, guest_phone, guest_id_type, guest_id_number, guest_id_city, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, source, amount, paid, advance_paid, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, notes')
+        .select('id, hotel_id, guest, guest_email, guest_phone, guest_country, guest_id_type, guest_id_number, guest_id_city, vip_tier, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, source, amount, paid, advance_paid, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, notes, special_requests, driver_name, driver_phone, has_id_photo')
         .eq('hotel_id', hotelId)
         .order('created_at', { ascending: false })
         .range(from, to);
       if (!error && Array.isArray(data)) {
-        const mapped = data.map(r => ({
-          id: r.id,
-          hotelId: r.hotel_id || hotelId,
-          guest: r.guest,
-          guestEmail: r.guest_email || '',
-          guest_email: r.guest_email || '',
-          guestPhone: r.guest_phone || '',
-          guest_phone: r.guest_phone || '',
-          room: r.room,
-          room_number: r.room_number || (String(r.room || '').match(/\b(\d+)\b/)?.[1] || ''),
-          room_type: r.room_type || '',
-          checkIn: r.check_in,
-          check_in: r.check_in,
-          checkOut: r.check_out,
-          check_out: r.check_out,
-          actualCheckInTime: r.actual_check_in_time || '',
-          actual_check_in_time: r.actual_check_in_time || '',
-          actualCheckOutTime: r.actual_check_out_time || '',
-          actual_check_out_time: r.actual_check_out_time || '',
-          expectedCheckOutTime: r.expected_check_out_time || '',
-          expected_check_out_time: r.expected_check_out_time || '',
-          idType: r.guest_id_type || '',
-          idNumber: r.guest_id_number || '',
-          idCity: r.guest_id_city || '',
-          source: r.source || 'Direct',
-          amount: Number(r.amount) || 0,
-          total: Number(r.amount) || 0,
-          paid: Number(r.paid) || (r.payment === 'PAID' ? Number(r.amount) || 0 : 0),
-          paymentMode: r.payment_mode || 'UPI',
-          payment_mode: r.payment_mode || 'UPI',
-          status: r.status || 'CONFIRMED',
-          payment: r.payment || 'PENDING',
-          createdAt: r.created_at,
-          created_at: r.created_at,
-          ratePlan: r.rate_plan || 'EP - Room Only',
-          rate_plan: r.rate_plan || 'EP - Room Only',
-          adults: Number(r.adults) || 2,
-          children: Number(r.children) || 0,
-          notes: r.notes || ''
-        }));
+        const mapped = data.map(r => {
+          const amountNum = Number(r.amount) || 0;
+          const paidNum = Number(r.paid) || (r.payment === 'PAID' ? amountNum : 0);
+          return {
+            id: r.id,
+            hotelId: r.hotel_id || hotelId,
+            guest: r.guest,
+            guestEmail: r.guest_email || '',
+            guest_email: r.guest_email || '',
+            guestPhone: r.guest_phone || '',
+            guest_phone: r.guest_phone || '',
+            guestCountry: r.guest_country || 'India',
+            guest_country: r.guest_country || 'India',
+            vipTier: r.vip_tier || 'Regular',
+            vip_tier: r.vip_tier || 'Regular',
+            room: r.room,
+            room_number: r.room_number || (String(r.room || '').match(/\b(\d+)\b/)?.[1] || ''),
+            room_type: r.room_type || '',
+            checkIn: r.check_in,
+            check_in: r.check_in,
+            checkOut: r.check_out,
+            check_out: r.check_out,
+            actualCheckInTime: r.actual_check_in_time || '',
+            actual_check_in_time: r.actual_check_in_time || '',
+            actualCheckOutTime: r.actual_check_out_time || '',
+            actual_check_out_time: r.actual_check_out_time || '',
+            expectedCheckOutTime: r.expected_check_out_time || '',
+            expected_check_out_time: r.expected_check_out_time || '',
+            idType: r.guest_id_type || '',
+            guest_id_type: r.guest_id_type || '',
+            idNumber: r.guest_id_number || '',
+            guest_id_number: r.guest_id_number || '',
+            idCity: r.guest_id_city || '',
+            guest_id_city: r.guest_id_city || '',
+            organisation: r.organisation || '',
+            gstin: r.gstin || '',
+            billingMode: r.billing_mode || 'Guest Direct',
+            billing_mode: r.billing_mode || 'Guest Direct',
+            source: r.source || 'Direct',
+            amount: amountNum,
+            total: amountNum,
+            paid: paidNum,
+            due: Math.max(0, amountNum - paidNum),
+            paymentMode: r.payment_mode || 'UPI',
+            payment_mode: r.payment_mode || 'UPI',
+            status: r.status || 'CONFIRMED',
+            payment: r.payment || 'PENDING',
+            createdAt: r.created_at,
+            created_at: r.created_at,
+            ratePlan: r.rate_plan || 'EP - Room Only',
+            rate_plan: r.rate_plan || 'EP - Room Only',
+            adults: Number(r.adults) || 2,
+            children: Number(r.children) || 0,
+            notes: r.notes || '',
+            specialRequests: r.special_requests || '',
+            special_requests: r.special_requests || '',
+            driverName: r.driver_name || '',
+            driver_name: r.driver_name || '',
+            driverPhone: r.driver_phone || '',
+            driver_phone: r.driver_phone || '',
+            hasIdPhoto: Boolean(r.has_id_photo),
+            has_id_photo: Boolean(r.has_id_photo)
+          };
+        });
         setReservations(prev => {
           const seen = new Set(prev.map(item => String(item.id)));
           const merged = [...prev];
@@ -1934,6 +1983,11 @@ export function DashboardProvider({ children }) {
 
   // Update reservation payment (Collect Payment & Settle Folio)
   const updateReservationPayment = async (reservationId, { paid, due, paymentStatus }) => {
+    const matchedRes = reservations.find(r => String(r.id) === String(reservationId));
+    if (matchedRes && isBookingComSource(matchedRes)) {
+      showNotification('Manual payment option is disabled for Booking.com reservations.', 'warning');
+      return;
+    }
     const newPayment = paymentStatus || (due <= 0 ? 'PAID' : 'PENDING');
     setReservations(prev => prev.map(r => {
       if (r.id === reservationId) {
@@ -2166,6 +2220,370 @@ export function DashboardProvider({ children }) {
     return { success: true, guest: cleanName };
   };
 
+  // Lazy-fetch compressed ID photo scans ONLY when opening a profile/details modal (0 egress on dashboard lists!)
+  const fetchReservationIdPhotos = useCallback(async (reservationId, { force = false } = {}) => {
+    const resId = String(reservationId || '').trim();
+    const hotelId = currentHotel?.id;
+    if (!resId || !hotelId || !isSupabaseConfigured) return [];
+
+    const localMatch = reservations.find(r => String(r.id) === resId);
+    if (!force && localMatch && localMatch.hasIdPhoto === false && localMatch.has_id_photo === false) {
+      return [];
+    }
+
+    try {
+      const result = await cachedQuery(
+        `pms:id-photos:${hotelId}:${resId}`,
+        async () => {
+          const { data, error } = await supabase
+            .from('reservations')
+            .select('guest_id_photos')
+            .eq('id', resId)
+            .eq('hotel_id', hotelId)
+            .maybeSingle();
+          if (error) throw error;
+          return Array.isArray(data?.guest_id_photos) ? data.guest_id_photos : [];
+        },
+        { ttlMs: 60000, force }
+      );
+      return Array.isArray(result) ? result : [];
+    } catch (err) {
+      console.warn('Could not load reservation ID photos:', err);
+      return [];
+    }
+  }, [currentHotel?.id, reservations]);
+
+  // Complete Guest & Reservation Profile Update (1 atomic RPC call — edits name, phone, email, KYC, ID scans, company, GSTIN, driver, notes)
+  const updateReservationProfile = async (reservationId, profileUpdates = {}) => {
+    const resId = String(reservationId || '').trim();
+    if (!resId) {
+      const msg = 'Reservation ID is required to update profile.';
+      showNotification(msg, 'error');
+      return { success: false, message: msg };
+    }
+
+    const matchedRes = reservations.find(r => String(r.id) === resId);
+    const hasField = (...keys) => keys.some(k => Object.prototype.hasOwnProperty.call(profileUpdates, k) && profileUpdates[k] !== undefined);
+    const pickField = (...keys) => {
+      for (const k of keys) {
+        if (Object.prototype.hasOwnProperty.call(profileUpdates, k) && profileUpdates[k] !== undefined) {
+          return profileUpdates[k];
+        }
+      }
+      return undefined;
+    };
+
+    const payload = {};
+    if (hasField('guest', 'name')) {
+      const cleanName = String(pickField('guest', 'name') || '').trim().slice(0, 150);
+      if (!cleanName) {
+        showNotification('Customer name cannot be empty.', 'error');
+        return { success: false, message: 'Customer name cannot be empty.' };
+      }
+      payload.guest = cleanName;
+    } else if (matchedRes?.guest) {
+      payload.guest = matchedRes.guest;
+    }
+
+    if (hasField('guest_phone', 'guestPhone', 'phone')) payload.guest_phone = String(pickField('guest_phone', 'guestPhone', 'phone') || '').trim();
+    if (hasField('guest_email', 'guestEmail', 'email')) payload.guest_email = String(pickField('guest_email', 'guestEmail', 'email') || '').trim();
+    if (hasField('guest_country', 'guestCountry', 'country')) payload.guest_country = String(pickField('guest_country', 'guestCountry', 'country') || '').trim();
+    if (hasField('guest_id_type', 'idType', 'id_type')) payload.guest_id_type = String(pickField('guest_id_type', 'idType', 'id_type') || '').trim();
+    if (hasField('guest_id_number', 'idNumber', 'id_number')) payload.guest_id_number = String(pickField('guest_id_number', 'idNumber', 'id_number') || '').trim();
+    if (hasField('guest_id_city', 'idCity', 'id_city', 'city')) payload.guest_id_city = String(pickField('guest_id_city', 'idCity', 'id_city', 'city') || '').trim();
+    if (hasField('organisation', 'company')) payload.organisation = String(pickField('organisation', 'company') || '').trim();
+    if (hasField('gstin')) payload.gstin = String(pickField('gstin') || '').trim().toUpperCase();
+    if (hasField('vip_tier', 'vipTier')) payload.vip_tier = String(pickField('vip_tier', 'vipTier') || '').trim();
+    if (hasField('notes')) payload.notes = String(pickField('notes') || '').trim();
+    if (hasField('special_requests', 'specialRequests', 'preferences')) payload.special_requests = String(pickField('special_requests', 'specialRequests', 'preferences') || '').trim();
+    if (hasField('driver_name', 'driverName')) payload.driver_name = String(pickField('driver_name', 'driverName') || '').trim();
+    if (hasField('driver_phone', 'driverPhone')) payload.driver_phone = String(pickField('driver_phone', 'driverPhone') || '').trim();
+    if (hasField('guest_id_photos', 'guestIdPhotos', 'idPhotos')) {
+      const photos = pickField('guest_id_photos', 'guestIdPhotos', 'idPhotos');
+      payload.guest_id_photos = Array.isArray(photos) ? photos.slice(0, 3) : [];
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (isSupabaseConfigured && currentHotel?.id) {
+      recentLocalGuestEditRef.current = { id: resId, until: Date.now() + 4000 };
+      try {
+        const { error: rpcErr } = await supabase.rpc('admin_update_reservation_profile', {
+          p_hotel_id: currentHotel.id,
+          p_reservation_id: resId,
+          p_profile: payload
+        });
+
+        if (rpcErr) {
+          recentLocalGuestEditRef.current = { id: null, until: 0 };
+          const errMsg = rpcErr.message || 'Failed to update guest profile.';
+          showNotification(errMsg, 'error');
+          return { success: false, message: errMsg };
+        }
+        invalidateCache(`pms:dashboard:${currentHotel.id}`);
+        if (Object.prototype.hasOwnProperty.call(payload, 'guest_id_photos')) {
+          invalidateCache(`pms:id-photos:${currentHotel.id}:${resId}`);
+        }
+      } catch (err) {
+        recentLocalGuestEditRef.current = { id: null, until: 0 };
+        const errMsg = err?.message || 'Failed to update guest profile.';
+        showNotification(errMsg, 'error');
+        return { success: false, message: errMsg };
+      }
+    }
+
+    const nextHasPhoto = Object.prototype.hasOwnProperty.call(payload, 'guest_id_photos')
+      ? payload.guest_id_photos.length > 0
+      : undefined;
+
+    const mergeProfile = (r) => ({
+      ...r,
+      ...(payload.guest !== undefined ? { guest: payload.guest } : {}),
+      ...(payload.guest_phone !== undefined ? { guestPhone: payload.guest_phone, guest_phone: payload.guest_phone } : {}),
+      ...(payload.guest_email !== undefined ? { guestEmail: payload.guest_email, guest_email: payload.guest_email } : {}),
+      ...(payload.guest_country !== undefined ? { guestCountry: payload.guest_country, guest_country: payload.guest_country } : {}),
+      ...(payload.guest_id_type !== undefined ? { idType: payload.guest_id_type, guest_id_type: payload.guest_id_type } : {}),
+      ...(payload.guest_id_number !== undefined ? { idNumber: payload.guest_id_number, guest_id_number: payload.guest_id_number } : {}),
+      ...(payload.guest_id_city !== undefined ? { idCity: payload.guest_id_city, guest_id_city: payload.guest_id_city } : {}),
+      ...(payload.organisation !== undefined ? { organisation: payload.organisation } : {}),
+      ...(payload.gstin !== undefined ? { gstin: payload.gstin } : {}),
+      ...(payload.vip_tier !== undefined ? { vipTier: payload.vip_tier, vip_tier: payload.vip_tier } : {}),
+      ...(payload.notes !== undefined ? { notes: payload.notes } : {}),
+      ...(payload.special_requests !== undefined ? { specialRequests: payload.special_requests, special_requests: payload.special_requests } : {}),
+      ...(payload.driver_name !== undefined ? { driverName: payload.driver_name, driver_name: payload.driver_name } : {}),
+      ...(payload.driver_phone !== undefined ? { driverPhone: payload.driver_phone, driver_phone: payload.driver_phone } : {}),
+      ...(nextHasPhoto !== undefined ? { hasIdPhoto: nextHasPhoto, has_id_photo: nextHasPhoto } : {})
+    });
+
+    setReservations(prev => prev.map(r => (String(r.id) === resId ? mergeProfile(r) : r)));
+
+    if (payload.guest) {
+      setRooms(prev =>
+        prev.map(rm =>
+          String(rm.bookingId || rm.booking_id || '') === resId ? { ...rm, guest: payload.guest } : rm
+        )
+      );
+    }
+
+    if (payload.guest || payload.guest_phone !== undefined) {
+      setFolios(prev => {
+        let changed = false;
+        const next = { ...prev };
+        Object.keys(next).forEach(k => {
+          const f = next[k];
+          if (f && (String(k) === resId || String(f.reservationId || '') === resId)) {
+            next[k] = {
+              ...f,
+              ...(payload.guest ? { guestName: payload.guest } : {}),
+              ...(payload.guest_phone !== undefined ? { phone: payload.guest_phone } : {}),
+              updatedAt: nowIso
+            };
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
+    }
+
+    setSelectedReservationDetails(prev =>
+      prev && String(prev.id) === resId ? mergeProfile(prev) : prev
+    );
+
+    showNotification(`Guest profile updated for ${payload.guest || matchedRes?.guest || `#${resId}`}.`);
+    return { success: true, profile: payload };
+  };
+
+  // Atomic Revert Checkout (CHECKED_OUT -> CHECKED_IN or CONFIRMED in 1 single RPC)
+  const revertCheckoutReservation = async (reservationId, targetStatus = null) => {
+    const resId = String(reservationId || '').trim();
+    if (!resId) return { success: false, message: 'Reservation ID is required.' };
+
+    const matchedRes = reservations.find(r => String(r.id) === resId);
+    const hotelId = currentHotel?.id;
+
+    let rpcResult = null;
+    if (isSupabaseConfigured && hotelId) {
+      recentLocalGuestEditRef.current = { id: resId, until: Date.now() + 4000 };
+      try {
+        const { data, error } = await supabase.rpc('admin_revert_checkout', {
+          p_hotel_id: hotelId,
+          p_reservation_id: resId,
+          p_target_status: targetStatus || null
+        });
+        if (error) {
+          recentLocalGuestEditRef.current = { id: null, until: 0 };
+          showNotification(error.message || 'Could not revert checkout.', 'error');
+          return { success: false, message: error.message };
+        }
+        rpcResult = data;
+        invalidateCache(`pms:dashboard:${hotelId}`);
+      } catch (err) {
+        recentLocalGuestEditRef.current = { id: null, until: 0 };
+        const msg = err?.message || 'Could not revert checkout.';
+        showNotification(msg, 'error');
+        return { success: false, message: msg };
+      }
+    }
+
+    const nextStatus = rpcResult?.status || targetStatus || 'CHECKED_IN';
+    const nextCheckInTime = rpcResult?.actual_check_in_time ?? (nextStatus === 'CONFIRMED' ? '' : (matchedRes?.actualCheckInTime || new Date().toISOString()));
+    const roomNum = rpcResult?.room_number || normalizeRoomNum(matchedRes?.room_number || extractReservationRoomNum(matchedRes));
+    const nextRoomStatus = rpcResult?.room_status || (nextStatus === 'CHECKED_IN' ? 'OCCUPIED' : null);
+
+    setReservations(prev =>
+      prev.map(r => {
+        if (String(r.id) !== resId) return r;
+        return {
+          ...r,
+          status: nextStatus,
+          actualCheckOutTime: '',
+          actual_check_out_time: '',
+          actualCheckInTime: nextCheckInTime || '',
+          actual_check_in_time: nextCheckInTime || ''
+        };
+      })
+    );
+
+    if (roomNum && nextRoomStatus) {
+      setRooms(prev =>
+        prev.map(rm => {
+          if (normalizeRoomNum(rm.roomNumber || rm.room_number) !== normalizeRoomNum(roomNum)) return rm;
+          if (nextRoomStatus === 'OCCUPIED' || nextRoomStatus === 'RESERVED') {
+            return {
+              ...rm,
+              status: nextRoomStatus,
+              housekeeping: 'Clean',
+              guest: matchedRes?.guest || rm.guest,
+              bookingId: resId,
+              booking_id: resId,
+              checkOut: matchedRes?.checkOut || matchedRes?.check_out || rm.checkOut,
+              check_out: matchedRes?.checkOut || matchedRes?.check_out || rm.check_out
+            };
+          }
+          return { ...rm, status: nextRoomStatus, housekeeping: 'Clean' };
+        })
+      );
+    }
+
+    setSelectedReservationDetails(prev =>
+      prev && String(prev.id) === resId
+        ? {
+            ...prev,
+            status: nextStatus,
+            actualCheckOutTime: '',
+            actual_check_out_time: '',
+            actualCheckInTime: nextCheckInTime || '',
+            actual_check_in_time: nextCheckInTime || ''
+          }
+        : prev
+    );
+
+    if (isSupabaseConfigured && hotelId) {
+      broadcastCrossDeviceSync({ action: 'revert_checkout', hotelId, bookingId: resId, roomNumber: roomNum }).catch(() => null);
+      pushHotelInventoryViaBackend({
+        hotelId,
+        hotelCode: currentHotel.aiosellHotelCode || currentHotel.slug
+      }).catch(() => null);
+    }
+
+    showNotification(
+      `Checkout reverted for #${resId} (${matchedRes?.guest || 'Guest'}). Status restored to ${nextStatus.replace('_', ' ')}.`
+    );
+    return { success: true, status: nextStatus, roomStatus: nextRoomStatus };
+  };
+
+  // Atomic Settle or Revert Settlement (1 single RPC; blocked on Booking.com & cancelled bookings)
+  const settleReservation = async (reservationId, { settle = true, paymentMode = 'UPI', paymentRef = '' } = {}) => {
+    const resId = String(reservationId || '').trim();
+    if (!resId) return { success: false, message: 'Reservation ID is required.' };
+
+    const matchedRes = reservations.find(r => String(r.id) === resId);
+    if (matchedRes && isBookingComSource(matchedRes)) {
+      const msg = 'Payment settlement option is disabled for Booking.com reservations.';
+      showNotification(msg, 'warning');
+      return { success: false, message: msg };
+    }
+    if (matchedRes && isCancelledReservation(matchedRes)) {
+      const msg = 'Cannot settle a cancelled booking.';
+      showNotification(msg, 'warning');
+      return { success: false, message: msg };
+    }
+
+    const hotelId = currentHotel?.id;
+    let rpcResult = null;
+    if (isSupabaseConfigured && hotelId) {
+      recentLocalGuestEditRef.current = { id: resId, until: Date.now() + 4000 };
+      try {
+        const { data, error } = await supabase.rpc('admin_settle_reservation', {
+          p_hotel_id: hotelId,
+          p_reservation_id: resId,
+          p_settle: Boolean(settle),
+          p_payment_mode: paymentMode || 'UPI',
+          p_payment_ref: paymentRef || null
+        });
+        if (error) {
+          recentLocalGuestEditRef.current = { id: null, until: 0 };
+          showNotification(error.message || 'Could not update settlement status.', 'error');
+          return { success: false, message: error.message };
+        }
+        rpcResult = data;
+        invalidateCache(`pms:dashboard:${hotelId}`);
+      } catch (err) {
+        recentLocalGuestEditRef.current = { id: null, until: 0 };
+        const msg = err?.message || 'Could not update settlement status.';
+        showNotification(msg, 'error');
+        return { success: false, message: msg };
+      }
+    }
+
+    const totalAmt = Number(rpcResult?.amount ?? matchedRes?.amount ?? 0);
+    const nextPaid = Number(rpcResult?.paid ?? (settle ? totalAmt : 0));
+    const nextDue = Number(rpcResult?.due ?? Math.max(0, totalAmt - nextPaid));
+    const nextPayment = rpcResult?.payment || (settle ? 'PAID' : 'PENDING');
+    const nextMode = rpcResult?.payment_mode || paymentMode || matchedRes?.paymentMode || 'UPI';
+
+    setReservations(prev =>
+      prev.map(r =>
+        String(r.id) === resId
+          ? {
+              ...r,
+              paid: nextPaid,
+              due: nextDue,
+              payment: nextPayment,
+              paymentMode: nextMode,
+              payment_mode: nextMode
+            }
+          : r
+      )
+    );
+
+    setFolios(prev => {
+      const existing = prev[resId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [resId]: {
+          ...existing,
+          totalPaid: nextPaid,
+          balanceDue: Math.max(0, Number(existing.grandTotal || totalAmt) - nextPaid)
+        }
+      };
+    });
+
+    setSelectedReservationDetails(prev =>
+      prev && String(prev.id) === resId
+        ? { ...prev, paid: nextPaid, due: nextDue, payment: nextPayment, paymentMode: nextMode, payment_mode: nextMode }
+        : prev
+    );
+
+    showNotification(
+      settle
+        ? `Booking #${resId} settled in full (₹${totalAmt.toLocaleString('en-IN')} via ${nextMode}).`
+        : `Settlement reverted for booking #${resId}. Balance due: ₹${nextDue.toLocaleString('en-IN')}.`
+    );
+    return { success: true, paid: nextPaid, due: nextDue, payment: nextPayment };
+  };
+
   // Full Admin Check-In Action
   const checkInReservation = async (reservationId, checkInData) => {
     const {
@@ -2176,12 +2594,19 @@ export function DashboardProvider({ children }) {
       idType = 'Aadhaar Card',
       idNumber = '',
       idCity = '',
+      driverName = '',
+      driverPhone = '',
+      guestIdPhotos,
       collectedAmount = 0,
       paymentMode = 'CASH',
       paymentRef = ''
     } = checkInData;
 
     const cleanGuestName = String(guestName || '').trim().slice(0, 150);
+    const cleanDriverName = String(driverName || '').trim().slice(0, 120);
+    const cleanDriverPhone = String(driverPhone || '').trim().slice(0, 40);
+    const hasProvidedPhotos = Array.isArray(guestIdPhotos);
+    const normalizedPhotos = hasProvidedPhotos ? guestIdPhotos.slice(0, 3) : undefined;
 
     const normalizeIsoTimestamp = (val) => {
       if (!val) return new Date().toISOString();
@@ -2193,14 +2618,18 @@ export function DashboardProvider({ children }) {
 
     const checkInIso = normalizeIsoTimestamp(actualCheckInTime);
     const currentRes = reservations.find(r => r.id === reservationId);
+    const isBookingCom = isBookingComSource(currentRes);
+    const effectiveCollectedAmount = isBookingCom ? 0 : Number(collectedAmount || 0);
     let updatedRes = null;
 
     if (currentRes) {
       const totalAmount = Number(currentRes.amount || currentRes.price || 0);
       const existingPaid = Number(currentRes.paid || 0);
-      const newPaid = existingPaid + Number(collectedAmount);
+      const newPaid = existingPaid + effectiveCollectedAmount;
       const newDue = Math.max(0, totalAmount - newPaid);
-      const newPaymentStatus = newDue <= 0 ? 'PAID' : (newPaid > 0 ? 'PARTIAL' : 'PENDING');
+      const newPaymentStatus = isBookingCom
+        ? (currentRes.payment || 'PENDING')
+        : (newDue <= 0 ? 'PAID' : (newPaid > 0 ? 'PARTIAL' : 'PENDING'));
 
       updatedRes = {
         ...currentRes,
@@ -2213,13 +2642,23 @@ export function DashboardProvider({ children }) {
         expectedCheckOutTime: expectedCheckOutTime || currentRes.checkOut || currentRes.check_out,
         expected_check_out_time: expectedCheckOutTime || currentRes.checkOut || currentRes.check_out,
         idType,
+        guest_id_type: idType,
         idNumber,
+        guest_id_number: idNumber,
         idCity,
+        guest_id_city: idCity,
+        driverName: cleanDriverName || currentRes.driverName || '',
+        driver_name: cleanDriverName || currentRes.driver_name || '',
+        driverPhone: cleanDriverPhone || currentRes.driverPhone || '',
+        driver_phone: cleanDriverPhone || currentRes.driver_phone || '',
+        ...(hasProvidedPhotos
+          ? { hasIdPhoto: normalizedPhotos.length > 0, has_id_photo: normalizedPhotos.length > 0 }
+          : {}),
         paid: newPaid,
         due: newDue,
         payment: newPaymentStatus,
-        paymentMode,
-        paymentRef
+        paymentMode: isBookingCom ? (currentRes.paymentMode || 'OTA Prepaid') : paymentMode,
+        paymentRef: isBookingCom ? (currentRes.paymentRef || '') : paymentRef
       };
     }
 
@@ -2229,7 +2668,7 @@ export function DashboardProvider({ children }) {
     if (isSupabaseConfigured && currentHotel?.id) {
       try {
         const cleanRoomNum = roomNumber ? (String(roomNumber).replace(/\D/g, '') || String(roomNumber)) : undefined;
-        const { error: resCheckInError } = await supabase.from('reservations').update({
+        const updatePayload = {
           ...(cleanGuestName ? { guest: cleanGuestName } : {}),
           status: 'CHECKED_IN',
           room: roomNumber ? `Room ${cleanRoomNum || roomNumber}` : undefined,
@@ -2239,17 +2678,30 @@ export function DashboardProvider({ children }) {
           guest_id_type: idType,
           guest_id_number: idNumber,
           guest_id_city: idCity || undefined,
-          paid: updatedRes?.paid,
-          payment: updatedRes?.payment,
-          payment_mode: paymentMode,
+          ...(cleanDriverName ? { driver_name: cleanDriverName } : {}),
+          ...(cleanDriverPhone ? { driver_phone: cleanDriverPhone } : {}),
+          ...(hasProvidedPhotos
+            ? { guest_id_photos: normalizedPhotos, has_id_photo: normalizedPhotos.length > 0 }
+            : {}),
+          ...(!isBookingCom
+            ? {
+                paid: updatedRes?.paid,
+                payment: updatedRes?.payment,
+                payment_mode: paymentMode
+              }
+            : {}),
           updated_at: new Date().toISOString()
-        }).eq('id', reservationId).eq('hotel_id', currentHotel.id);
+        };
+        const { error: resCheckInError } = await supabase.from('reservations').update(updatePayload).eq('id', reservationId).eq('hotel_id', currentHotel.id);
 
         if (resCheckInError) {
           console.error('Supabase reservation check-in update error:', resCheckInError);
           showNotification?.(`Check-in failed to save: ${resCheckInError.message}`, 'error');
           scheduleRealtimeRefresh?.();
           return;
+        }
+        if (hasProvidedPhotos) {
+          invalidateCache(`pms:id-photos:${currentHotel.id}:${reservationId}`);
         }
       } catch (err) {
         console.warn('Supabase reservation check-in update error:', err);
@@ -2295,7 +2747,7 @@ export function DashboardProvider({ children }) {
       }
     }
 
-    if (Number(collectedAmount) > 0) {
+    if (effectiveCollectedAmount > 0) {
       const cleanKey = reservationId;
       const existing = getFolio(cleanKey) || {};
       const newPay = {
@@ -2303,7 +2755,7 @@ export function DashboardProvider({ children }) {
         date: new Date().toISOString().split('T')[0],
         mode: paymentMode,
         ref: paymentRef || 'CHECKIN-ADV',
-        amount: Number(collectedAmount),
+        amount: effectiveCollectedAmount,
         note: 'Check-in Advance Deposit'
       };
       await saveFolio(cleanKey, {
@@ -2313,7 +2765,7 @@ export function DashboardProvider({ children }) {
         guestName: updatedRes?.guest,
         phone: updatedRes?.guestPhone,
         paymentEntries: [...(existing.paymentEntries || []), newPay],
-        totalPaid: (existing.totalPaid || 0) + Number(collectedAmount)
+        totalPaid: (existing.totalPaid || 0) + effectiveCollectedAmount
       });
     }
 
@@ -2466,6 +2918,11 @@ export function DashboardProvider({ children }) {
 
   // Front Desk Payment Collection
   const collectReservationPayment = async (reservationId, { amount, paymentMethod = 'CASH', reference = '', notes = '' }) => {
+    const existingTarget = reservations.find(r => String(r.id) === String(reservationId));
+    if (existingTarget && isBookingComSource(existingTarget)) {
+      showNotification('Manual payment collection is disabled for Booking.com reservations.', 'warning');
+      return null;
+    }
     let updatedRes = null;
     const numAmount = Number(amount) || 0;
     setReservations(prev => prev.map(r => {
@@ -2550,6 +3007,16 @@ export function DashboardProvider({ children }) {
       guest_country: newRes.guest_country || newRes.country || 'India',
       guest_id_type: newRes.guest_id_type || 'Aadhaar Card',
       guest_id_number: newRes.guest_id_number || null,
+      guest_id_city: newRes.guest_id_city || newRes.idCity || null,
+      idType: newRes.guest_id_type || 'Aadhaar Card',
+      idNumber: newRes.guest_id_number || '',
+      idCity: newRes.guest_id_city || newRes.idCity || '',
+      driver_name: newRes.driver_name || newRes.driverName || null,
+      driver_phone: newRes.driver_phone || newRes.driverPhone || null,
+      driverName: newRes.driver_name || newRes.driverName || '',
+      driverPhone: newRes.driver_phone || newRes.driverPhone || '',
+      has_id_photo: Array.isArray(newRes.guest_id_photos) && newRes.guest_id_photos.length > 0,
+      hasIdPhoto: Array.isArray(newRes.guest_id_photos) && newRes.guest_id_photos.length > 0,
       vip_tier: newRes.vip_tier || 'Regular',
       room: newRes.room,
       room_number: cleanRoomNum,
@@ -2620,6 +3087,11 @@ export function DashboardProvider({ children }) {
           guest_country: reservation.guest_country,
           guest_id_type: reservation.guest_id_type,
           guest_id_number: reservation.guest_id_number,
+          guest_id_city: reservation.guest_id_city,
+          driver_name: reservation.driver_name,
+          driver_phone: reservation.driver_phone,
+          guest_id_photos: Array.isArray(newRes.guest_id_photos) ? newRes.guest_id_photos.slice(0, 3) : [],
+          has_id_photo: Array.isArray(newRes.guest_id_photos) && newRes.guest_id_photos.length > 0,
           vip_tier: reservation.vip_tier,
           room: reservation.room,
           room_number: cleanRoomNum,
@@ -3422,6 +3894,10 @@ export function DashboardProvider({ children }) {
       updateRoomStatus,
       addReservation,
       updateReservationGuestName,
+      updateReservationProfile,
+      fetchReservationIdPhotos,
+      revertCheckoutReservation,
+      settleReservation,
       updateReservationPayment,
       checkInReservation,
       checkOutReservation,

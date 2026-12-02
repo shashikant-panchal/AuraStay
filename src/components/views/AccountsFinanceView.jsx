@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { cachedQuery, invalidateCache } from '../../lib/queryCache';
+import { isActiveRevenueReservation, isBookingComSource } from '../../utils/bookingHelpers';
 
 const INVOICE_PAGE_SIZE = 25;
 
@@ -99,9 +100,9 @@ export default function AccountsFinanceView() {
   const [expMode, setExpMode] = useState('UPI');
   const [expNotes, setExpNotes] = useState('');
 
-  // Merge Live Reservations into Invoices
+  // Merge Live Reservations into Invoices (strictly excluding cancelled/no-show bookings from billing & revenue)
   const allInvoices = useMemo(() => {
-    const reservationInvoices = reservations.map(r => {
+    const reservationInvoices = reservations.filter(isActiveRevenueReservation).map(r => {
       const total = Number(r.amount || r.price || r.totalPrice || r.totalAmount || 0);
       const paid = Number(r.paid !== undefined ? r.paid : (r.payment === 'PAID' ? total : 0));
       const isSettled = r.payment === 'PAID' || (total > 0 && paid >= total);
@@ -126,6 +127,7 @@ export default function AccountsFinanceView() {
         paid,
         due: Math.max(0, total - paid),
         paymentMode: paymentMode,
+        source: r.source || 'Direct',
         status: isSettled ? 'PAID' : (paid > 0 ? 'PARTIAL' : 'PENDING'),
         date: invDate
       };
@@ -378,6 +380,10 @@ export default function AccountsFinanceView() {
 
   // Settle Invoice Balance
   const handleSettleInvoice = async (inv) => {
+    if (isBookingComSource(inv)) {
+      showNotification('Manual payment settlement is disabled for Booking.com reservations.', 'warning');
+      return;
+    }
     setCustomInvoices(prev => prev.map(item => {
       if (item.id === inv.id) {
         return {
@@ -694,7 +700,7 @@ export default function AccountsFinanceView() {
                                         >
                                           Print Tax Bill
                                         </button>
-                                        {inv.status !== 'PAID' && (
+                                        {inv.status !== 'PAID' && !isBookingComSource(inv) && (
                                           <button
                                             onClick={() => handleSettleInvoice(inv)}
                                             className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs transition cursor-pointer"

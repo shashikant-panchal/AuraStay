@@ -28,6 +28,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import DetailedReportView from '../reports/DetailedReportView';
+import { isActiveRevenueReservation } from '../../utils/bookingHelpers';
 
 const REPORTS_CATALOG = [
   {
@@ -322,10 +323,12 @@ export default function ReportsView() {
     const occupiedCount = rooms.filter(r => r.status === 'OCCUPIED').length;
     const vacantCount = rooms.filter(r => r.status === 'VACANT_READY' || r.status === 'VACANT').length;
     const oooCount = rooms.filter(r => r.status === 'MAINTENANCE' || r.status === 'BLOCKED').length;
-    const totalRevenue = reservations.reduce((s, r) => s + (Number(r.amount) || Number(r.price) || 0), 0);
-    const totalPaid = reservations.reduce((s, r) => s + (Number(r.paid) || Number(r.amount) || 0), 0);
-    const confirmedCount = reservations.filter(r => r.status === 'CONFIRMED').length;
-    const checkedInCount = reservations.filter(r => r.status === 'CHECKED_IN').length;
+    const activeReservations = reservations.filter(isActiveRevenueReservation);
+    const totalRevenue = activeReservations.reduce((s, r) => s + (Number(r.amount) || Number(r.price) || 0), 0);
+    const getPaidVal = (r) => r.payment === 'PAID' ? (Number(r.paid) || Number(r.amount) || 0) : (Number(r.paid) || 0);
+    const totalPaid = activeReservations.reduce((s, r) => s + getPaidVal(r), 0);
+    const confirmedCount = activeReservations.filter(r => r.status === 'CONFIRMED').length;
+    const checkedInCount = activeReservations.filter(r => r.status === 'CHECKED_IN').length;
     const adr = occupiedCount > 0 ? Math.round(totalRevenue / occupiedCount) : 0;
 
     return REPORTS_CATALOG.map(report => {
@@ -356,8 +359,8 @@ export default function ReportsView() {
             ...report,
             data: [
               { metric: 'Scheduled Checkouts', value: `${checkedInCount} Bookings`, status: 'Pending Checkout' },
-              { metric: 'Settled Folios', value: `${reservations.filter(r => r.payment === 'PAID').length} / ${reservations.length}`, status: 'Paid' },
-              { metric: 'Pending Dues', value: `₹${reservations.reduce((s, r) => s + (Number(r.due) || 0), 0).toLocaleString('en-IN')}`, status: 'Ledger' },
+              { metric: 'Settled Folios', value: `${activeReservations.filter(r => r.payment === 'PAID').length} / ${activeReservations.length}`, status: 'Paid' },
+              { metric: 'Pending Dues', value: `₹${activeReservations.reduce((s, r) => s + Math.max(0, (Number(r.amount) || 0) - getPaidVal(r)), 0).toLocaleString('en-IN')}`, status: 'Ledger' },
               { metric: 'Housekeeping Release Triggered', value: `${checkedInCount} Rooms`, status: 'Scheduled' }
             ]
           };
@@ -366,9 +369,9 @@ export default function ReportsView() {
             ...report,
             data: [
               { metric: 'Total Collected Receipts', value: `₹${totalPaid.toLocaleString('en-IN')}`, status: 'Settled' },
-              { metric: 'UPI / QR Payments', value: `₹${reservations.filter(r => String(r.paymentMode || 'UPI').includes('UPI')).reduce((s, r) => s + (Number(r.paid) || Number(r.amount) || 0), 0).toLocaleString('en-IN')}`, status: 'Settled' },
-              { metric: 'Cash Drawer Receipts', value: `₹${reservations.filter(r => String(r.paymentMode || '').includes('CASH')).reduce((s, r) => s + (Number(r.paid) || Number(r.amount) || 0), 0).toLocaleString('en-IN')}`, status: 'Vault' },
-              { metric: 'Card / Gateway Transactions', value: `₹${reservations.filter(r => String(r.paymentMode || '').includes('CARD')).reduce((s, r) => s + (Number(r.paid) || Number(r.amount) || 0), 0).toLocaleString('en-IN')}`, status: 'Batched' }
+              { metric: 'UPI / QR Payments', value: `₹${activeReservations.filter(r => String(r.paymentMode || 'UPI').toUpperCase().includes('UPI')).reduce((s, r) => s + getPaidVal(r), 0).toLocaleString('en-IN')}`, status: 'Settled' },
+              { metric: 'Cash Drawer Receipts', value: `₹${activeReservations.filter(r => String(r.paymentMode || '').toUpperCase().includes('CASH')).reduce((s, r) => s + getPaidVal(r), 0).toLocaleString('en-IN')}`, status: 'Vault' },
+              { metric: 'Card / Gateway Transactions', value: `₹${activeReservations.filter(r => String(r.paymentMode || '').toUpperCase().includes('CARD')).reduce((s, r) => s + getPaidVal(r), 0).toLocaleString('en-IN')}`, status: 'Batched' }
             ]
           };
         case 'guest-in-house':

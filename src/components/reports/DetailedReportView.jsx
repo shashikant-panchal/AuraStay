@@ -20,6 +20,7 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import BookingVoucher from '../common/BookingVoucher';
+import { isActiveRevenueReservation } from '../../utils/bookingHelpers';
 
 export default function DetailedReportView({
   report,
@@ -215,17 +216,20 @@ export default function DetailedReportView({
           { metric: 'Late Checkouts Approved', value: '0 Requests', status: 'Standard 11:00 AM' }
         ];
 
-      case 'cashier-report':
-        const totalPaid = reservations.reduce((s, r) => s + (Number(r.paid) || Number(r.amount) || 0), 0);
-        const upiPaid = reservations.filter(r => String(r.paymentMode || r.payment_mode || 'UPI').toUpperCase().includes('UPI')).reduce((s, r) => s + (Number(r.paid) || Number(r.amount) || 0), 0);
-        const cashPaid = reservations.filter(r => String(r.paymentMode || r.payment_mode || '').toUpperCase().includes('CASH')).reduce((s, r) => s + (Number(r.paid) || Number(r.amount) || 0), 0);
-        const cardPaid = reservations.filter(r => String(r.paymentMode || r.payment_mode || '').toUpperCase().includes('CARD')).reduce((s, r) => s + (Number(r.paid) || Number(r.amount) || 0), 0);
+      case 'cashier-report': {
+        const activeRes = reservations.filter(isActiveRevenueReservation);
+        const getPaidVal = (r) => r.payment === 'PAID' ? (Number(r.paid) || Number(r.amount) || 0) : (Number(r.paid) || 0);
+        const totalPaid = activeRes.reduce((s, r) => s + getPaidVal(r), 0);
+        const upiPaid = activeRes.filter(r => String(r.paymentMode || r.payment_mode || 'UPI').toUpperCase().includes('UPI')).reduce((s, r) => s + getPaidVal(r), 0);
+        const cashPaid = activeRes.filter(r => String(r.paymentMode || r.payment_mode || '').toUpperCase().includes('CASH')).reduce((s, r) => s + getPaidVal(r), 0);
+        const cardPaid = activeRes.filter(r => String(r.paymentMode || r.payment_mode || '').toUpperCase().includes('CARD')).reduce((s, r) => s + getPaidVal(r), 0);
         return [
           { metric: 'Total Payments Collected', value: `₹${totalPaid.toLocaleString('en-IN')}`, status: 'Reconciled' },
           { metric: 'UPI / QR Realtime Collections', value: `₹${upiPaid.toLocaleString('en-IN')}`, status: 'Instant Settlement' },
           { metric: 'Cash Drawer In-Hand', value: `₹${cashPaid.toLocaleString('en-IN')}`, status: 'In Vault' },
           { metric: 'Credit / Debit Card Payments', value: `₹${cardPaid.toLocaleString('en-IN')}`, status: 'Bank POS' }
         ];
+      }
 
       case 'police-checkin':
         return [

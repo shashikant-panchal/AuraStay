@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useDashboard } from '../../context/DashboardContext';
+import { isActiveRevenueReservation, isCancelledReservation } from '../../utils/bookingHelpers';
 import {
   TrendingUp,
   Share2,
@@ -24,124 +25,102 @@ import {
 } from 'lucide-react';
 
 export default function RevenueInsightsView() {
-  const { navigateTo, showNotification } = useDashboard();
+  const { navigateTo, showNotification, reservations = [] } = useDashboard();
 
-  const [dateRange, setDateRange] = useState('Nov 2026');
+  const [dateRange, setDateRange] = useState('ALL');
   const [selectedChannel, setSelectedChannel] = useState('ALL');
 
-  // Channel Revenue Data (Real-time live defaults)
-  const channelData = [
-    {
-      id: 'booking-com',
-      name: 'Booking.com',
-      logoText: 'B.',
-      color: 'bg-blue-600',
+  // Channel Revenue Data computed live from non-cancelled bookings only (0 extra API calls)
+  const channelData = useMemo(() => {
+    const baseChannels = [
+      { id: 'booking-com', name: 'Booking.com', logoText: 'B.', color: 'bg-blue-600', commissionPct: 15, parityStatus: 'In Parity', match: (s) => s.includes('booking.com') || s.includes('bookingcom') },
+      { id: 'agoda', name: 'Agoda', logoText: 'Ag', color: 'bg-emerald-600', commissionPct: 14, parityStatus: 'In Parity', match: (s) => s.includes('agoda') },
+      { id: 'makemytrip', name: 'MakeMyTrip / Goibibo', logoText: 'MMT', color: 'bg-rose-600', commissionPct: 18, parityStatus: 'In Parity', match: (s) => s.includes('makemytrip') || s.includes('mmt') || s.includes('goibibo') },
+      { id: 'expedia', name: 'Expedia / Hotels.com', logoText: 'Exp', color: 'bg-amber-600', commissionPct: 16, parityStatus: 'In Parity', match: (s) => s.includes('expedia') || s.includes('hotels.com') },
+      { id: 'airbnb', name: 'Airbnb / Other OTAs', logoText: 'OTA', color: 'bg-pink-600', commissionPct: 12, parityStatus: 'In Parity', match: (s) => s.includes('airbnb') || s.includes('ota') || s.includes('aiosell') || s.includes('channel manager') },
+      { id: 'direct-engine', name: 'Direct & Walk-In', logoText: 'Dir', color: 'bg-sky-600', commissionPct: 0, parityStatus: 'Best Available', match: () => true }
+    ];
+
+    const buckets = baseChannels.map(ch => ({
+      ...ch,
       revenue: 0,
-      share: 0,
       bookings: 0,
+      cancelledBookings: 0,
       roomNights: 0,
-      adr: 0,
-      commissionPct: 15,
-      commissionAmount: 0,
-      netRevenue: 0,
-      avgLeadTime: '—',
-      cancellationRate: '0%',
-      parityStatus: 'In Parity'
-    },
-    {
-      id: 'agoda',
-      name: 'Agoda',
-      logoText: 'Ag',
-      color: 'bg-emerald-600',
-      revenue: 0,
-      share: 0,
-      bookings: 0,
-      roomNights: 0,
-      adr: 0,
-      commissionPct: 14,
-      commissionAmount: 0,
-      netRevenue: 0,
-      avgLeadTime: '—',
-      cancellationRate: '0%',
-      parityStatus: 'In Parity'
-    },
-    {
-      id: 'makemytrip',
-      name: 'MakeMyTrip',
-      logoText: 'MMT',
-      color: 'bg-rose-600',
-      revenue: 0,
-      share: 0,
-      bookings: 0,
-      roomNights: 0,
-      adr: 0,
-      commissionPct: 18,
-      commissionAmount: 0,
-      netRevenue: 0,
-      avgLeadTime: '—',
-      cancellationRate: '0%',
-      parityStatus: 'In Parity'
-    },
-    {
-      id: 'expedia',
-      name: 'Expedia',
-      logoText: 'Exp',
-      color: 'bg-amber-600',
-      revenue: 0,
-      share: 0,
-      bookings: 0,
-      roomNights: 0,
-      adr: 0,
-      commissionPct: 16,
-      commissionAmount: 0,
-      netRevenue: 0,
-      avgLeadTime: '—',
-      cancellationRate: '0%',
-      parityStatus: 'In Parity'
-    },
-    {
-      id: 'airbnb',
-      name: 'Airbnb',
-      logoText: 'Ab',
-      color: 'bg-pink-600',
-      revenue: 0,
-      share: 0,
-      bookings: 0,
-      roomNights: 0,
-      adr: 0,
-      commissionPct: 12,
-      commissionAmount: 0,
-      netRevenue: 0,
-      avgLeadTime: '—',
-      cancellationRate: '0%',
-      parityStatus: 'In Parity'
-    },
-    {
-      id: 'direct-engine',
-      name: 'Direct Booking Engine',
-      logoText: 'Dir',
-      color: 'bg-sky-600',
-      revenue: 0,
-      share: 0,
-      bookings: 0,
-      roomNights: 0,
-      adr: 0,
-      commissionPct: 0,
-      commissionAmount: 0,
-      netRevenue: 0,
-      avgLeadTime: '—',
-      cancellationRate: '0%',
-      parityStatus: 'Best Available'
-    }
-  ];
+      leadDaysSum: 0,
+      leadDaysCount: 0
+    }));
+
+    const nowPrefix = new Date().toISOString().slice(0, 7);
+    const filteredList = (reservations || []).filter(r => {
+      if (dateRange === 'THIS_MONTH') {
+        const ci = String(r.checkIn || r.check_in || '');
+        const created = String(r.createdAt || r.created_at || '');
+        return ci.startsWith(nowPrefix) || created.startsWith(nowPrefix);
+      }
+      return true;
+    });
+
+    filteredList.forEach(r => {
+      const src = String(r.source || '').toLowerCase();
+      const bucket = buckets.find(b => b.match(src)) || buckets[buckets.length - 1];
+      if (isCancelledReservation(r)) {
+        bucket.cancelledBookings += 1;
+        return; // Strictly exclude cancelled booking amounts from revenue
+      }
+      if (!isActiveRevenueReservation(r)) return;
+
+      const amt = Number(r.amount || r.total || 0);
+      let nights = Number(r.nights) || 0;
+      if (!nights) {
+        const ci = new Date(r.checkIn || r.check_in);
+        const co = new Date(r.checkOut || r.check_out);
+        if (!Number.isNaN(ci.getTime()) && !Number.isNaN(co.getTime())) {
+          nights = Math.max(1, Math.round((co - ci) / 86400000));
+        } else {
+          nights = 1;
+        }
+      }
+      bucket.revenue += amt;
+      bucket.bookings += 1;
+      bucket.roomNights += nights;
+
+      if (r.createdAt && (r.checkIn || r.check_in)) {
+        const dCreated = new Date(r.createdAt);
+        const dCi = new Date(r.checkIn || r.check_in);
+        if (!Number.isNaN(dCreated.getTime()) && !Number.isNaN(dCi.getTime())) {
+          bucket.leadDaysSum += Math.max(0, Math.round((dCi - dCreated) / 86400000));
+          bucket.leadDaysCount += 1;
+        }
+      }
+    });
+
+    const grandRev = buckets.reduce((sum, b) => sum + b.revenue, 0);
+
+    return buckets.map(b => {
+      const commissionAmount = Math.round((b.revenue * b.commissionPct) / 100);
+      const netRevenue = Math.max(0, b.revenue - commissionAmount);
+      const totalChannelOrders = b.bookings + b.cancelledBookings;
+      const cancelRate = totalChannelOrders > 0 ? Math.round((b.cancelledBookings / totalChannelOrders) * 100) : 0;
+      return {
+        ...b,
+        share: grandRev > 0 ? Number(((b.revenue / grandRev) * 100).toFixed(1)) : 0,
+        adr: b.roomNights > 0 ? Math.round(b.revenue / b.roomNights) : 0,
+        commissionAmount,
+        netRevenue,
+        avgLeadTime: b.leadDaysCount > 0 ? `${Math.round(b.leadDaysSum / b.leadDaysCount)}d` : '—',
+        cancellationRate: `${cancelRate}%`
+      };
+    });
+  }, [reservations, dateRange]);
 
   const totalGrossRevenue = channelData.reduce((acc, c) => acc + c.revenue, 0);
   const totalCommission = channelData.reduce((acc, c) => acc + c.commissionAmount, 0);
   const totalNetRevenue = channelData.reduce((acc, c) => acc + c.netRevenue, 0);
-  const blendedCommissionRate = ((totalCommission / totalGrossRevenue) * 100).toFixed(1);
+  const blendedCommissionRate = totalGrossRevenue > 0 ? ((totalCommission / totalGrossRevenue) * 100).toFixed(1) : '0.0';
   const totalBookings = channelData.reduce((acc, c) => acc + c.bookings, 0);
   const totalRoomNights = channelData.reduce((acc, c) => acc + c.roomNights, 0);
-  const overallAdr = Math.round(totalGrossRevenue / totalRoomNights);
+  const overallAdr = totalRoomNights > 0 ? Math.round(totalGrossRevenue / totalRoomNights) : 0;
 
   const filteredChannels = selectedChannel === 'ALL'
     ? channelData
@@ -200,10 +179,8 @@ export default function RevenueInsightsView() {
               onChange={(e) => setDateRange(e.target.value)}
               className="bg-transparent font-bold text-slate-700 outline-none cursor-pointer"
             >
-              <option value="Nov 2026">November 2026 (MTD)</option>
-              <option value="Oct 2026">October 2026</option>
-              <option value="Q4 2026">Q4 2026 Forecast</option>
-              <option value="FY 2026-27">Full Financial Year</option>
+              <option value="ALL">All Booked Stays (Excl. Cancelled)</option>
+              <option value="THIS_MONTH">Current Month (MTD)</option>
             </select>
           </div>
 
@@ -243,7 +220,7 @@ export default function RevenueInsightsView() {
             ₹{totalGrossRevenue.toLocaleString()}
           </div>
           <div className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1 mt-1">
-            <ArrowUpRight className="w-3.5 h-3.5" /> +14.2% vs last month
+            <ArrowUpRight className="w-3.5 h-3.5" /> {totalBookings} active bookings (excl. cancelled)
           </div>
         </div>
 

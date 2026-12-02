@@ -13,11 +13,21 @@ import {
   Phone,
   Mail,
   ShieldCheck,
-  DollarSign
+  DollarSign,
+  Car,
+  MessageCircle
 } from 'lucide-react';
+import IdDocumentScanner from '../common/IdDocumentScanner';
+import { isBookingComSource, buildDriverWhatsAppUrl } from '../../utils/bookingHelpers';
 
 export default function CheckInModal({ isOpen, onClose, reservation }) {
-  const { rooms = [], checkInReservation, showNotification } = useDashboard();
+  const {
+    currentHotel,
+    rooms = [],
+    checkInReservation,
+    fetchReservationIdPhotos,
+    showNotification
+  } = useDashboard();
 
   const getLocalTodayStr = () => {
     const d = new Date();
@@ -39,18 +49,22 @@ export default function CheckInModal({ isOpen, onClose, reservation }) {
   const [checkOutDate, setCheckOutDate] = useState(checkOutDefault);
   const [checkOutTime, setCheckOutTime] = useState('11:00');
 
-  // KYC
+  // KYC & Driver
   const [idType, setIdType] = useState(reservation?.idType || reservation?.guest_id_type || 'Aadhaar Card');
   const [idNumber, setIdNumber] = useState(reservation?.idNumber || reservation?.guest_id_number || '');
   const [idCity, setIdCity] = useState(reservation?.idCity || reservation?.city || 'Bengaluru');
+  const [idPhotos, setIdPhotos] = useState([]);
+  const [driverName, setDriverName] = useState(reservation?.driverName || reservation?.driver_name || '');
+  const [driverPhone, setDriverPhone] = useState(reservation?.driverPhone || reservation?.driver_phone || '');
 
-  // Payment
+  // Payment (automatically disabled for Booking.com OTA reservations)
+  const isBookingCom = isBookingComSource(reservation);
   const totalTariff = Number(reservation?.amount || reservation?.price || 0);
   const alreadyPaid = Number(reservation?.paid || 0);
   const remainingDue = Math.max(0, totalTariff - alreadyPaid);
 
-  const [collectNow, setCollectNow] = useState(remainingDue > 0);
-  const [paymentAmount, setPaymentAmount] = useState(remainingDue > 0 ? String(remainingDue) : '0');
+  const [collectNow, setCollectNow] = useState(!isBookingCom && remainingDue > 0);
+  const [paymentAmount, setPaymentAmount] = useState(!isBookingCom && remainingDue > 0 ? String(remainingDue) : '0');
   const [paymentMode, setPaymentMode] = useState('UPI');
   const [paymentRef, setPaymentRef] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -62,6 +76,7 @@ export default function CheckInModal({ isOpen, onClose, reservation }) {
     const tTotal = Number(reservation.amount || reservation.price || 0);
     const tPaid = Number(reservation.paid || 0);
     const tDue = Math.max(0, tTotal - tPaid);
+    const bookingCom = isBookingComSource(reservation);
 
     setAssignedRoom(rRoom || (rooms[0]?.roomNumber || '101'));
     setGuestName(reservation.guest || 'Valued Guest');
@@ -71,10 +86,24 @@ export default function CheckInModal({ isOpen, onClose, reservation }) {
     setCheckOutTime('11:00');
     setIdType(reservation.idType || reservation.guest_id_type || 'Aadhaar Card');
     setIdNumber(reservation.idNumber || reservation.guest_id_number || '');
-    setIdCity(reservation.idCity || reservation.city || 'Bengaluru');
-    setCollectNow(tDue > 0);
-    setPaymentAmount(tDue > 0 ? String(tDue) : '0');
+    setIdCity(reservation.idCity || reservation.guest_id_city || reservation.city || 'Bengaluru');
+    setDriverName(reservation.driverName || reservation.driver_name || '');
+    setDriverPhone(reservation.driverPhone || reservation.driver_phone || '');
+    setCollectNow(!bookingCom && tDue > 0);
+    setPaymentAmount(!bookingCom && tDue > 0 ? String(tDue) : '0');
     setPaymentRef('');
+
+    let cancelled = false;
+    if (reservation.id && fetchReservationIdPhotos && (reservation.hasIdPhoto || reservation.has_id_photo)) {
+      fetchReservationIdPhotos(reservation.id).then(list => {
+        if (!cancelled) setIdPhotos(Array.isArray(list) ? list : []);
+      });
+    } else {
+      setIdPhotos([]);
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, reservation?.id]);
 
   if (!isOpen || !reservation) return null;
@@ -107,7 +136,10 @@ export default function CheckInModal({ isOpen, onClose, reservation }) {
         idType,
         idNumber: idNumber.trim(),
         idCity: idCity.trim(),
-        collectedAmount: collectNow ? Number(paymentAmount) : 0,
+        driverName: driverName.trim(),
+        driverPhone: driverPhone.trim(),
+        guestIdPhotos: idPhotos,
+        collectedAmount: !isBookingCom && collectNow ? Number(paymentAmount) : 0,
         paymentMode,
         paymentRef: paymentRef.trim()
       });
@@ -298,77 +330,157 @@ export default function CheckInModal({ isOpen, onClose, reservation }) {
                 />
               </div>
             </div>
+
+            {/* Customer ID Photo Upload / Live Camera Scanner */}
+            <div className="pt-2 border-t border-slate-100">
+              <IdDocumentScanner
+                photos={idPhotos}
+                onChange={setIdPhotos}
+                maxPhotos={2}
+                compact
+                guestName={guestName || reservation.guest}
+                idType={idType}
+              />
+            </div>
           </div>
 
-          {/* Front Desk Payment Collection at Check-In */}
-          <div className="p-3.5 bg-gradient-to-r from-slate-50 to-indigo-50/30 rounded-2xl border border-indigo-100 space-y-3">
+          {/* Driver Name & Driver Phone WhatsApp */}
+          <div className="p-3.5 bg-emerald-50/40 rounded-2xl border border-emerald-200/80 space-y-2">
             <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <CreditCard className="w-4 h-4 text-emerald-600" />
-                <span className="font-bold text-slate-800">Front Desk Payment Collection</span>
-              </div>
-              <label className="flex items-center space-x-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={collectNow}
-                  onChange={e => setCollectNow(e.target.checked)}
-                  className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
-                />
-                <span className="text-xs font-semibold text-slate-700">Collect Advance Now</span>
+              <label className="text-slate-700 font-bold flex items-center space-x-1.5">
+                <Car className="w-4 h-4 text-emerald-600" />
+                <span>Driver Details (Optional)</span>
               </label>
+              {driverPhone.trim() && (
+                <a
+                  href={buildDriverWhatsAppUrl({
+                    driverName,
+                    driverPhone,
+                    guestName: guestName || reservation.guest,
+                    guestPhone: reservation.guest_phone || reservation.phone || '',
+                    roomNumber: assignedRoom,
+                    hotelName: currentHotel?.name || 'Hotel',
+                    hotelAddress: currentHotel?.address || '',
+                    hotelPhone: currentHotel?.mobile || '',
+                    checkIn: checkInDate,
+                    checkOut: checkOutDate
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                >
+                  <MessageCircle className="w-3 h-3" />
+                  <span>WhatsApp Driver</span>
+                </a>
+              )}
             </div>
-
-            <div className="grid grid-cols-2 gap-2 text-center bg-white p-2.5 rounded-xl border border-slate-200">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <span className="text-[10px] text-slate-400 font-bold uppercase">Total Tariff</span>
-                <p className="font-mono font-bold text-slate-900 mt-0.5">₹{totalTariff.toLocaleString()}</p>
+                <span className="text-[10px] text-slate-500 font-semibold block mb-1">Driver Name</span>
+                <input
+                  type="text"
+                  placeholder="e.g. Suresh"
+                  value={driverName}
+                  onChange={e => setDriverName(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs focus:outline-none"
+                />
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 font-bold uppercase">Already Paid</span>
-                <p className="font-mono font-bold text-emerald-600 mt-0.5">₹{alreadyPaid.toLocaleString()}</p>
+                <span className="text-[10px] text-slate-500 font-semibold block mb-1">Driver Phone (WhatsApp)</span>
+                <input
+                  type="text"
+                  placeholder="+91 98765 00000"
+                  value={driverPhone}
+                  onChange={e => setDriverPhone(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono focus:outline-none"
+                />
               </div>
             </div>
-
-            {collectNow && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block mb-1">Amount to Collect (₹)</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max={remainingDue > 0 ? remainingDue : 100000}
-                    value={paymentAmount}
-                    onChange={e => setPaymentAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg text-xs font-mono font-bold text-emerald-800 focus:outline-none"
-                    required={collectNow}
-                  />
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block mb-1">Payment Method</span>
-                  <select
-                    value={paymentMode}
-                    onChange={e => setPaymentMode(e.target.value)}
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold focus:outline-none"
-                  >
-                    <option value="UPI">UPI / QR (GPay, PhonePe)</option>
-                    <option value="CASH">Cash at Desk</option>
-                    <option value="CARD">Credit / Debit Card (POS)</option>
-                    <option value="NET_BANKING">Net Banking / NEFT</option>
-                  </select>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block mb-1">Txn / UTR / Note</span>
-                  <input
-                    type="text"
-                    placeholder="e.g. UPI-984210"
-                    value={paymentRef}
-                    onChange={e => setPaymentRef(e.target.value)}
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono focus:outline-none"
-                  />
-                </div>
-              </div>
-            )}
           </div>
+
+          {/* Front Desk Payment Collection at Check-In (Hidden for Booking.com reservations) */}
+          {isBookingCom ? (
+            <div className="p-3.5 bg-blue-50/70 rounded-2xl border border-blue-200 flex items-center justify-between gap-3">
+              <div>
+                <span className="font-bold text-blue-950 block">Booking.com OTA Reservation</span>
+                <p className="text-[11px] text-blue-700 mt-0.5">
+                  Manual payment collection is disabled for Booking.com bookings.
+                </p>
+              </div>
+              <span className="font-mono font-black text-sm text-blue-900 bg-white px-3 py-1.5 rounded-xl border border-blue-200 shrink-0">
+                ₹{totalTariff.toLocaleString('en-IN')}
+              </span>
+            </div>
+          ) : (
+            <div className="p-3.5 bg-gradient-to-r from-slate-50 to-indigo-50/30 rounded-2xl border border-indigo-100 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <CreditCard className="w-4 h-4 text-emerald-600" />
+                  <span className="font-bold text-slate-800">Front Desk Payment Collection</span>
+                </div>
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={collectNow}
+                    onChange={e => setCollectNow(e.target.checked)}
+                    className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
+                  />
+                  <span className="text-xs font-semibold text-slate-700">Collect Advance Now</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-center bg-white p-2.5 rounded-xl border border-slate-200">
+                <div>
+                  <span className="text-[10px] text-slate-400 font-bold uppercase">Total Tariff</span>
+                  <p className="font-mono font-bold text-slate-900 mt-0.5">₹{totalTariff.toLocaleString()}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 font-bold uppercase">Already Paid</span>
+                  <p className="font-mono font-bold text-emerald-600 mt-0.5">₹{alreadyPaid.toLocaleString()}</p>
+                </div>
+              </div>
+
+              {collectNow && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div>
+                    <span className="text-[10px] text-slate-500 font-semibold block mb-1">Amount to Collect (₹)</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max={remainingDue > 0 ? remainingDue : 100000}
+                      value={paymentAmount}
+                      onChange={e => setPaymentAmount(e.target.value)}
+                      className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg text-xs font-mono font-bold text-emerald-800 focus:outline-none"
+                      required={collectNow}
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-500 font-semibold block mb-1">Payment Method</span>
+                    <select
+                      value={paymentMode}
+                      onChange={e => setPaymentMode(e.target.value)}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold focus:outline-none"
+                    >
+                      <option value="UPI">UPI / QR (GPay, PhonePe)</option>
+                      <option value="CASH">Cash at Desk</option>
+                      <option value="CARD">Credit / Debit Card (POS)</option>
+                      <option value="NET_BANKING">Net Banking / NEFT</option>
+                    </select>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-500 font-semibold block mb-1">Txn / UTR / Note</span>
+                    <input
+                      type="text"
+                      placeholder="e.g. UPI-984210"
+                      value={paymentRef}
+                      onChange={e => setPaymentRef(e.target.value)}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">

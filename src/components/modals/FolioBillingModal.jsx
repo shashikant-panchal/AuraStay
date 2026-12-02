@@ -18,10 +18,16 @@ import {
   Sparkles,
   ArrowRight,
   Edit3,
-  Check
+  Check,
+  RotateCcw
 } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
 import BookingVoucher from '../common/BookingVoucher';
+import {
+  isBookingComSource,
+  isCheckedOutStatus,
+  isCancelledReservation
+} from '../../utils/bookingHelpers';
 
 export default function FolioBillingModal({ isOpen, onClose, room, reservation, initialTab = 'charges' }) {
   const { 
@@ -30,6 +36,8 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
     requestCheckout,
     updateReservationPayment,
     updateReservationGuestName,
+    revertCheckoutReservation,
+    settleReservation,
     reservations = [],
     getFolio,
     saveFolio,
@@ -118,7 +126,9 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
         setIsGstEnabled(false);
       }
 
-      setActiveTab(initialTab || 'charges');
+      const isBookingComOnInit = isBookingComSource(reservation) || isBookingComSource(room);
+      const safeInitialTab = isBookingComOnInit && initialTab === 'payments' ? 'charges' : (initialTab || 'charges');
+      setActiveTab(safeInitialTab);
       setNewDescription('');
       setNewAmount('');
       setIsPostingCharge(false);
@@ -134,6 +144,11 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
   const liveReservation = reservation?.id
     ? reservations.find(r => String(r.id) === String(reservation.id))
     : null;
+  const effectiveRes = liveReservation || reservation;
+  const isBookingCom = isBookingComSource(effectiveRes) || isBookingComSource(room);
+  const isCheckedOut = isCheckedOutStatus(effectiveRes?.status);
+  const isCancelled = isCancelledReservation(effectiveRes);
+  const resIdForActions = effectiveRes?.id || room?.booking_id || room?.bookingId || room?.activeReservation?.id;
   const guestName = liveReservation?.guest || reservation?.guest || reservation?.name || room?.guest || 'In-House Guest';
   const phone = liveReservation?.guestPhone || liveReservation?.guest_phone || reservation?.phone || reservation?.guestPhone || '+91 98450 12345';
 
@@ -236,6 +251,10 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
 
   const handleRecordPayment = (e) => {
     e.preventDefault();
+    if (isBookingCom) {
+      showNotification('Manual payment recording is disabled for Booking.com reservations.', 'warning');
+      return;
+    }
     const amt = Number(payAmount) || balanceDue;
     if (amt <= 0) {
       showNotification('Please enter a payment amount.', 'error');
@@ -613,16 +632,18 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
             >
               Itemized Charges ({folioItems.length})
             </button>
-            <button
-              onClick={() => setActiveTab('payments')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                activeTab === 'payments'
-                  ? 'bg-indigo-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
-              }`}
-            >
-              Payments & Advances ({paymentEntries.length})
-            </button>
+            {!isBookingCom && (
+              <button
+                onClick={() => setActiveTab('payments')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                  activeTab === 'payments'
+                    ? 'bg-indigo-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                }`}
+              >
+                Payments &amp; Advances ({paymentEntries.length})
+              </button>
+            )}
             <button
               onClick={() => setActiveTab('invoice')}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
@@ -991,14 +1012,47 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
             Close Folio
           </button>
 
-          <div className="flex items-center space-x-3">
-            <button
-              onClick={handleCheckoutAndClose}
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs shadow-md shadow-rose-600/20 flex items-center space-x-1.5 transition-all"
-            >
-              <BedDouble className="w-3.5 h-3.5" />
-              <span>Checkout Room #{roomNum}</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!isBookingCom && !isCancelled && resIdForActions && settleReservation && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const isPaidNow = String(effectiveRes?.payment || '').toUpperCase() === 'PAID';
+                  await settleReservation(resIdForActions, { settle: !isPaidNow, paymentMode: payMode || 'UPI' });
+                }}
+                className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center space-x-1.5 transition cursor-pointer ${
+                  String(effectiveRes?.payment || '').toUpperCase() === 'PAID'
+                    ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{String(effectiveRes?.payment || '').toUpperCase() === 'PAID' ? 'Revert Settle' : 'Settle Full'}</span>
+              </button>
+            )}
+
+            {isCheckedOut && resIdForActions && revertCheckoutReservation ? (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await revertCheckoutReservation(resIdForActions);
+                  if (res?.success) onClose();
+                }}
+                className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-md flex items-center space-x-1.5 transition-all cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Revert Checkout</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleCheckoutAndClose}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs shadow-md shadow-rose-600/20 flex items-center space-x-1.5 transition-all cursor-pointer"
+              >
+                <BedDouble className="w-3.5 h-3.5" />
+                <span>Checkout Room #{roomNum}</span>
+              </button>
+            )}
           </div>
         </div>
 

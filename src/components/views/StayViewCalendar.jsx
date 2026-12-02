@@ -22,13 +22,22 @@ import {
   Clock,
   Edit3,
   BarChart2,
-  ChevronsUpDown
+  ChevronsUpDown,
+  RotateCcw,
+  MessageCircle,
+  User
 } from 'lucide-react';
 import FolioBillingModal from '../modals/FolioBillingModal';
 import CheckInModal from '../modals/CheckInModal';
 import CollectPaymentModal from '../modals/CollectPaymentModal';
 import { compareCategoryNames, compareRoomNumbers } from '../../utils/roomSort';
 import { resolveRoomTodayState } from '../../utils/roomState';
+import {
+  isBookingComSource,
+  isCheckedOutStatus,
+  isCancelledReservation,
+  buildDriverWhatsAppUrl
+} from '../../utils/bookingHelpers';
 
 function toLocalIsoDate(dateObj = new Date()) {
   const yyyy = dateObj.getFullYear();
@@ -60,6 +69,9 @@ export default function StayViewCalendar() {
     openCreateReservationModal,
     openEditRoomModal,
     updateReservationGuestName,
+    openReservationDetails,
+    revertCheckoutReservation,
+    settleReservation,
     checkOutReservation,
     requestCheckout,
     scheduleRealtimeRefresh,
@@ -329,8 +341,10 @@ export default function StayViewCalendar() {
             checkOut: checkOutStr,
             actualCheckInTime: res.actualCheckInTime || res.actual_check_in_time || null,
             actualCheckOutTime: res.actualCheckOutTime || res.actual_check_out_time || null,
-            phone: res.guest_phone || res.phone || 'N/A',
-            email: res.guest_email || res.email || 'N/A',
+            phone: res.guest_phone || res.guestPhone || res.phone || 'N/A',
+            email: res.guest_email || res.guestEmail || res.email || 'N/A',
+            driverName: res.driverName || res.driver_name || '',
+            driverPhone: res.driverPhone || res.driver_phone || '',
             ratePlan: res.rate_plan || res.ratePlan || 'EP - Room Only',
             color: barColor,
             rawRes: res
@@ -399,6 +413,41 @@ export default function StayViewCalendar() {
 
     return Object.values(grouped).sort((a, b) => compareCategoryNames(a.name, b.name));
   }, [rooms, reservations, timelineDays, searchQuery, selectedCategory, statusFilter, todayStr]);
+
+  // Global Guest Search across ALL reservations in Stay Overview (even dates outside current window)
+  const searchMatchedGuests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return (reservations || [])
+      .filter(res => {
+        const fields = [
+          res.guest,
+          res.guestPhone,
+          res.guest_phone,
+          res.guestEmail,
+          res.guest_email,
+          res.id,
+          res.room_number,
+          res.room,
+          res.source,
+          res.driverName,
+          res.driver_name,
+          res.driverPhone,
+          res.driver_phone
+        ];
+        return fields.some(val => String(val || '').toLowerCase().includes(q));
+      })
+      .slice(0, 10);
+  }, [reservations, searchQuery]);
+
+  const jumpTimelineToDate = (isoDateStr) => {
+    const target = parseLocalDate(isoDateStr);
+    if (!target) return;
+    const baseToday = new Date();
+    baseToday.setHours(0, 0, 0, 0);
+    const diff = Math.round((target - baseToday) / 86400000);
+    setTimelineOffset(diff - 1);
+  };
 
   const areAllCollapsed =
     categoryConfig.length > 0 && categoryConfig.every(cat => Boolean(collapsedCategories[cat.id]));
@@ -736,7 +785,7 @@ export default function StayViewCalendar() {
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search room #, guest name, booking ID..."
+                placeholder="Search guest name, phone, booking ID, room #, driver..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-xs font-medium text-slate-800 placeholder-slate-400 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
@@ -883,6 +932,75 @@ export default function StayViewCalendar() {
             </button>
           </div>
         </div>
+
+        {/* Instant Guest Search Matches across ALL dates (even outside current 7/14/30D window) */}
+        {searchQuery.trim() && (
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-black uppercase tracking-wider text-indigo-800 flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5" />
+                <span>Matching Guests in Stay Overview ({searchMatchedGuests.length})</span>
+              </span>
+              <span className="text-[10px] text-slate-500">Click &ldquo;Jump to Dates&rdquo; to focus timeline on any stay</span>
+            </div>
+            {searchMatchedGuests.length === 0 ? (
+              <div className="text-xs text-slate-500 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+                No guest bookings matched &ldquo;{searchQuery.trim()}&rdquo;.
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {searchMatchedGuests.map(res => {
+                  const ci = String(res.checkIn || res.check_in || '').slice(0, 10);
+                  const co = String(res.checkOut || res.check_out || '').slice(0, 10);
+                  const roomNum = String(res.room_number || String(res.room || '').replace(/Room\s*/i, '') || 'Unassigned');
+                  const stUpper = String(res.status || 'CONFIRMED').toUpperCase();
+                  return (
+                    <div
+                      key={res.id}
+                      className="flex items-center gap-2 bg-indigo-50/70 border border-indigo-200 rounded-xl px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-black text-slate-900">{res.guest}</span>
+                        <span className="text-slate-500 ml-1.5 font-mono">#{roomNum}</span>
+                        <span className="text-slate-500 ml-1.5">{ci} → {co}</span>
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-[9.5px] font-bold text-indigo-800">
+                          {stUpper.replace('_', ' ')}
+                        </span>
+                      </div>
+                      {ci && (
+                        <button
+                          type="button"
+                          onClick={() => jumpTimelineToDate(ci)}
+                          className="px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] cursor-pointer shrink-0"
+                        >
+                          Jump to Dates
+                        </button>
+                      )}
+                      {openReservationDetails && (
+                        <button
+                          type="button"
+                          onClick={() => openReservationDetails(res)}
+                          className="px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold text-[10px] cursor-pointer shrink-0"
+                        >
+                          Profile
+                        </button>
+                      )}
+                      {isCheckedOutStatus(stUpper) && revertCheckoutReservation && (
+                        <button
+                          type="button"
+                          onClick={() => revertCheckoutReservation(res.id)}
+                          className="px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[10px] cursor-pointer shrink-0"
+                        >
+                          Revert Checkout
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Clear High-Contrast Legend Strip */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-[11px] font-bold text-slate-600">
@@ -1216,12 +1334,12 @@ export default function StayViewCalendar() {
                                           </div>
                                         </div>
 
-                                        {quickActionsActive && !isCheckedOut && (
+                                        {quickActionsActive && (
                                           <div
                                             className="flex items-center gap-1 shrink-0"
                                             onClick={e => e.stopPropagation()}
                                           >
-                                            {!isCheckedIn && (
+                                            {!isCheckedIn && !isCheckedOut && (
                                               <button
                                                 type="button"
                                                 onClick={() =>
@@ -1243,20 +1361,32 @@ export default function StayViewCalendar() {
                                                 Out
                                               </button>
                                             )}
-                                            {bookingStartingHere.dueAmount > 0 && (
+                                            {isCheckedOut && revertCheckoutReservation && (
                                               <button
                                                 type="button"
-                                                onClick={() =>
-                                                  setCollectPaymentModalRes(
-                                                    bookingStartingHere.rawRes || bookingStartingHere
-                                                  )
-                                                }
-                                                className="px-2 py-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 text-white text-[10px] font-black transition cursor-pointer"
-                                                title="Collect Payment"
+                                                onClick={() => revertCheckoutReservation(bookingStartingHere.id)}
+                                                className="px-2 py-1 rounded-lg bg-amber-500/90 hover:bg-amber-500 text-white text-[10px] font-black transition cursor-pointer"
+                                                title="Revert Checkout"
                                               >
-                                                ₹
+                                                Revert
                                               </button>
                                             )}
+                                            {!isCheckedOut &&
+                                              !isBookingComSource(bookingStartingHere) &&
+                                              bookingStartingHere.dueAmount > 0 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setCollectPaymentModalRes(
+                                                      bookingStartingHere.rawRes || bookingStartingHere
+                                                    )
+                                                  }
+                                                  className="px-2 py-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 text-white text-[10px] font-black transition cursor-pointer"
+                                                  title="Collect Payment"
+                                                >
+                                                  ₹
+                                                </button>
+                                              )}
                                           </div>
                                         )}
                                       </div>
@@ -1357,6 +1487,21 @@ export default function StayViewCalendar() {
                         <Edit3 className="w-2.5 h-2.5" />
                         <span>Edit Name</span>
                       </button>
+                      {openReservationDetails && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const matched = (reservations || []).find(r => r.id === selectedBooking.id);
+                            openReservationDetails(matched || selectedBooking.rawRes || selectedBooking);
+                            setSelectedBooking(null);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold transition cursor-pointer"
+                          title="Edit complete guest profile, ID scans & driver details"
+                        >
+                          <User className="w-2.5 h-2.5" />
+                          <span>Full Profile</span>
+                        </button>
+                      )}
                     </div>
                   )}
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
@@ -1448,21 +1593,63 @@ export default function StayViewCalendar() {
                 <span className="text-slate-500 font-medium">Rate Plan:</span>
                 <span className="font-bold text-indigo-700">{selectedBooking.ratePlan}</span>
               </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500 font-medium">Source:</span>
+                <span className="font-bold text-slate-700">{selectedBooking.source}</span>
+              </div>
+              {(selectedBooking.driverName || selectedBooking.driverPhone) && (
+                <div className="flex justify-between items-center gap-2 pt-1.5 border-t border-slate-200">
+                  <div className="min-w-0">
+                    <span className="text-slate-500 font-medium block">Driver:</span>
+                    <span className="font-bold text-slate-800 truncate block">
+                      {selectedBooking.driverName || 'Assigned Driver'} {selectedBooking.driverPhone ? `(${selectedBooking.driverPhone})` : ''}
+                    </span>
+                  </div>
+                  {selectedBooking.driverPhone && (
+                    <a
+                      href={buildDriverWhatsAppUrl({
+                        driverName: selectedBooking.driverName,
+                        driverPhone: selectedBooking.driverPhone,
+                        guestName: selectedBooking.guest,
+                        guestPhone: selectedBooking.phone,
+                        roomNumber: selectedBooking.roomNumber,
+                        hotelName: currentHotel?.name || 'Hotel',
+                        hotelAddress: currentHotel?.address || '',
+                        hotelPhone: currentHotel?.mobile || '',
+                        checkIn: selectedBooking.checkIn,
+                        checkOut: selectedBooking.checkOut
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
+                </div>
+              )}
               <div className="flex justify-between items-center pt-2 border-t border-slate-200">
                 <span className="text-slate-500 font-medium">Total Tariff:</span>
                 <span className="font-mono font-bold text-base text-slate-900">{selectedBooking.amount}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Payment Status:</span>
-                <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
-                    selectedBooking.payment === 'PAID'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}
-                >
-                  {selectedBooking.payment}
-                </span>
+                {isBookingComSource(selectedBooking) ? (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase bg-blue-100 text-blue-800">
+                    Booking.com (OTA Managed)
+                  </span>
+                ) : (
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                      selectedBooking.payment === 'PAID'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {selectedBooking.payment}
+                  </span>
+                )}
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Stay Status:</span>
@@ -1533,7 +1720,21 @@ export default function StayViewCalendar() {
                 </button>
               )}
 
-              {selectedBooking.payment !== 'PAID' && (
+              {isCheckedOutStatus(selectedBooking.status) && revertCheckoutReservation && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await revertCheckoutReservation(selectedBooking.id);
+                    if (res?.success) setSelectedBooking(null);
+                  }}
+                  className="flex-1 min-w-[130px] py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl shadow-sm transition flex items-center justify-center space-x-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Revert Checkout</span>
+                </button>
+              )}
+
+              {!isBookingComSource(selectedBooking) && selectedBooking.payment !== 'PAID' && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1545,6 +1746,29 @@ export default function StayViewCalendar() {
                 >
                   <Receipt className="w-3.5 h-3.5" />
                   <span>Collect ₹</span>
+                </button>
+              )}
+
+              {!isBookingComSource(selectedBooking) && settleReservation && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const nextSettle = selectedBooking.payment !== 'PAID';
+                    const res = await settleReservation(selectedBooking.id, { settle: nextSettle, paymentMode: 'UPI' });
+                    if (res?.success) {
+                      setSelectedBooking(prev =>
+                        prev ? { ...prev, payment: res.payment, paid: res.paid, dueAmount: res.due } : prev
+                      );
+                    }
+                  }}
+                  className={`flex-1 min-w-[120px] py-2.5 font-bold text-xs rounded-xl shadow-sm transition flex items-center justify-center space-x-1.5 cursor-pointer ${
+                    selectedBooking.payment === 'PAID'
+                      ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{selectedBooking.payment === 'PAID' ? 'Revert Settle' : 'Settle Full'}</span>
                 </button>
               )}
 
@@ -1608,6 +1832,7 @@ export default function StayViewCalendar() {
               ) || 2500,
             paid: Number(folioActiveBooking.paid || 0),
             payment: folioActiveBooking.payment,
+            source: folioActiveBooking.source,
             rate_plan: folioActiveBooking.ratePlan
           }}
         />

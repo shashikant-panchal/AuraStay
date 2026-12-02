@@ -9,6 +9,7 @@ import CheckInModal from '../modals/CheckInModal';
 import CollectPaymentModal from '../modals/CollectPaymentModal';
 import { compareCategoryNames } from '../../utils/roomSort';
 import { getLocalTodayStr, resolveRoomTodayState } from '../../utils/roomState';
+import { isActiveRevenueReservation, isBookingComSource, isCheckedOutStatus } from '../../utils/bookingHelpers';
 import {
   Building2,
   Home,
@@ -335,7 +336,7 @@ export default function FrontOfficeView() {
                 </div>
                 <div className="flex items-center space-x-3.5">
                   <span className="w-6 h-6 rounded-md bg-emerald-50 text-emerald-600 border border-emerald-200/90 font-black text-xs flex items-center justify-center">
-                    {reservations.filter(r => r.payment === 'PENDING').length}
+                    {reservations.filter(r => isActiveRevenueReservation(r) && r.payment === 'PENDING').length}
                   </span>
                   <span className="text-xs font-bold text-slate-700">Payment Pending</span>
                 </div>
@@ -413,9 +414,9 @@ export default function FrontOfficeView() {
                 <span className="text-sm font-bold text-slate-400">₹</span>
               </div>
               <div className="mt-2">
-                <div className="text-2xl font-black text-slate-900 tracking-tight">₹{reservations.reduce((acc, r) => acc + (Number(r.amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+                <div className="text-2xl font-black text-slate-900 tracking-tight">₹{reservations.filter(isActiveRevenueReservation).reduce((acc, r) => acc + (Number(r.amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
                 <div className="text-[11px] font-semibold text-slate-400 flex items-center gap-0.5 mt-1">
-                  <ArrowUpRight className="w-3.5 h-3.5" /> 0% from last month
+                  <ArrowUpRight className="w-3.5 h-3.5" /> Active bookings only (excl. cancelled)
                 </div>
               </div>
             </div>
@@ -441,9 +442,9 @@ export default function FrontOfficeView() {
                 <Calendar className="w-4 h-4 text-slate-400" />
               </div>
               <div className="mt-2">
-                <div className="text-2xl font-black text-slate-900 tracking-tight">+{reservations.length}</div>
+                <div className="text-2xl font-black text-slate-900 tracking-tight">+{reservations.filter(isActiveRevenueReservation).length}</div>
                 <div className="text-[11px] font-semibold text-slate-400 flex items-center gap-0.5 mt-1">
-                  <ArrowUpRight className="w-3.5 h-3.5" /> 0% from last month
+                  <ArrowUpRight className="w-3.5 h-3.5" /> Active confirmed & stayed
                 </div>
               </div>
             </div>
@@ -512,8 +513,8 @@ export default function FrontOfficeView() {
               <div>
                 <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">DUE PAYMENTS</div>
                 <div className="flex items-baseline space-x-2">
-                  <span className="text-xl font-black text-slate-900">₹{reservations.filter(r => r.payment === 'PENDING').reduce((acc, r) => acc + (Number(r.amount) || 0), 0).toFixed(2)}</span>
-                  <span className="text-xs font-semibold text-slate-400">{reservations.filter(r => r.payment === 'PENDING').length} pending</span>
+                  <span className="text-xl font-black text-slate-900">₹{reservations.filter(r => isActiveRevenueReservation(r) && r.payment !== 'PAID').reduce((acc, r) => acc + Math.max(0, (Number(r.amount) || 0) - (Number(r.paid) || 0)), 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span className="text-xs font-semibold text-slate-400">{reservations.filter(r => isActiveRevenueReservation(r) && r.payment !== 'PAID').length} pending</span>
                 </div>
               </div>
             </div>
@@ -1054,15 +1055,17 @@ export default function FrontOfficeView() {
               >
                 Guest Check-In (Time & Room Assignment)
               </button>
-              <button
-                onClick={() => {
-                  setCollectPaymentTargetRes(selectedCheckInForAction);
-                  setSelectedCheckInForAction(null);
-                }}
-                className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg shadow-sm"
-              >
-                Collect Front Desk Payment
-              </button>
+              {!isBookingComSource(selectedCheckInForAction) && (
+                <button
+                  onClick={() => {
+                    setCollectPaymentTargetRes(selectedCheckInForAction);
+                    setSelectedCheckInForAction(null);
+                  }}
+                  className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg shadow-sm cursor-pointer"
+                >
+                  Collect Front Desk Payment
+                </button>
+              )}
               <button
                 onClick={() => {
                   setFolioActiveItem(selectedCheckInForAction);
@@ -1114,6 +1117,7 @@ export default function FrontOfficeView() {
             price: Number(folioActiveItem.amount || folioActiveItem.price) || 2500,
             paid: Number(folioActiveItem.paid ?? 0),
             payment: folioActiveItem.payment || 'PENDING',
+            source: folioActiveItem.source || 'Direct',
             rate_plan: folioActiveItem.ratePlan || folioActiveItem.rate_plan || 'EP - European Plan'
           }}
         />

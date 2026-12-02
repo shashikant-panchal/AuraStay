@@ -16,12 +16,17 @@ import {
   Star,
   Check,
   DollarSign,
-  Calendar
+  Calendar,
+  Car,
+  MessageCircle
 } from 'lucide-react';
 import { compareRoomsByCategoryAndNumber } from '../../utils/roomSort';
+import IdDocumentScanner from '../common/IdDocumentScanner';
+import { buildDriverWhatsAppUrl } from '../../utils/bookingHelpers';
 
 export default function CreateReservationModal() {
   const {
+    currentHotel,
     isCreateReservationModalOpen,
     setIsCreateReservationModalOpen,
     reservationPrefill,
@@ -40,6 +45,9 @@ export default function CreateReservationModal() {
   const [city, setCity] = useState('');
   const [idType, setIdType] = useState('Aadhaar Card');
   const [idNumber, setIdNumber] = useState('');
+  const [idPhotos, setIdPhotos] = useState([]);
+  const [driverName, setDriverName] = useState('');
+  const [driverPhone, setDriverPhone] = useState('');
   const [vipTier, setVipTier] = useState('Regular');
 
   // Stay Information
@@ -186,6 +194,10 @@ export default function CreateReservationModal() {
         guest_country: country,
         guest_id_type: idType,
         guest_id_number: idNumber.trim() || null,
+        guest_id_city: city.trim() || null,
+        driver_name: driverName.trim() || null,
+        driver_phone: driverPhone.trim() || null,
+        guest_id_photos: idPhotos,
         vip_tier: vipTier,
         room: `Room ${selectedRoomNum} - ${selectedRoomObj?.type || 'Deluxe'}`,
         room_number: selectedRoomNum,
@@ -330,30 +342,96 @@ export default function CreateReservationModal() {
               </div>
             </div>
 
-            {/* Government ID Proof */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-2xl border border-slate-200">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">ID Proof Type</label>
-                <select
-                  value={idType}
-                  onChange={(e) => setIdType(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold outline-none text-xs"
-                >
-                  <option value="Aadhaar Card">Aadhaar Card</option>
-                  <option value="Passport">Passport</option>
-                  <option value="Driving License">Driving License</option>
-                  <option value="Voter ID">Voter ID</option>
-                </select>
+            {/* Government ID Proof & Scan */}
+            <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">ID Proof Type</label>
+                  <select
+                    value={idType}
+                    onChange={(e) => setIdType(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold outline-none text-xs"
+                  >
+                    <option value="Aadhaar Card">Aadhaar Card</option>
+                    <option value="Passport">Passport</option>
+                    <option value="Driving License">Driving License</option>
+                    <option value="Voter ID">Voter ID</option>
+                    <option value="PAN Card">PAN Card</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">ID Document Number</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 5421-9812-4412"
+                    value={idNumber}
+                    onChange={(e) => setIdNumber(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-xs outline-none"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">ID Document Number</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 5421-9812-4412"
-                  value={idNumber}
-                  onChange={(e) => setIdNumber(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-xs outline-none"
-                />
+
+              <IdDocumentScanner
+                photos={idPhotos}
+                onChange={setIdPhotos}
+                maxPhotos={2}
+                compact
+                guestName={guestName || 'Guest'}
+                idType={idType}
+              />
+            </div>
+
+            {/* Optional Driver Details & WhatsApp */}
+            <div className="bg-emerald-50/40 p-3 rounded-2xl border border-emerald-200/80 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                  <Car className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Driver Details (Optional)</span>
+                </span>
+                {driverPhone.trim() && (
+                  <a
+                    href={buildDriverWhatsAppUrl({
+                      driverName,
+                      driverPhone,
+                      guestName: guestName || 'Guest',
+                      guestPhone: phone,
+                      roomNumber: selectedRoomNum,
+                      hotelName: currentHotel?.name || 'Hotel',
+                      hotelAddress: currentHotel?.address || '',
+                      hotelPhone: currentHotel?.mobile || '',
+                      checkIn,
+                      checkOut
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold inline-flex items-center gap-1"
+                  >
+                    <MessageCircle className="w-3 h-3" />
+                    <span>WhatsApp Driver</span>
+                  </a>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Driver Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Ramesh"
+                    value={driverName}
+                    onChange={(e) => setDriverName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Driver Phone (WhatsApp)</label>
+                  <input
+                    type="text"
+                    placeholder="+91 98765 00000"
+                    value={driverPhone}
+                    onChange={(e) => setDriverPhone(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-xs outline-none"
+                  />
+                </div>
               </div>
             </div>
           </div>

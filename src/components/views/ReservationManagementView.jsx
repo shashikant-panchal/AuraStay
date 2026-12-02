@@ -34,7 +34,8 @@ import {
   Printer,
   Edit3,
   Check,
-  X
+  X,
+  MessageCircle
 } from 'lucide-react';
 import BookingPaymentsModal from '../modals/BookingPaymentsModal';
 import FolioBillingModal from '../modals/FolioBillingModal';
@@ -42,6 +43,12 @@ import CheckInModal from '../modals/CheckInModal';
 import CollectPaymentModal from '../modals/CollectPaymentModal';
 import BookingVoucher from '../common/BookingVoucher';
 import BookARoomView from './BookARoomView';
+import {
+  isBookingComSource,
+  isCheckedOutStatus,
+  isCancelledReservation,
+  buildDriverWhatsAppUrl
+} from '../../utils/bookingHelpers';
 
 export default function ReservationManagementView({ isSubTab = false }) {
   const {
@@ -53,6 +60,9 @@ export default function ReservationManagementView({ isSubTab = false }) {
     addReservation,
     updateReservationGuestName,
     updateReservationPayment,
+    openReservationDetails,
+    revertCheckoutReservation,
+    settleReservation,
     checkOutReservation,
     requestCheckout,
     currentHotel,
@@ -189,6 +199,10 @@ export default function ReservationManagementView({ isSubTab = false }) {
   };
 
   const handleOpenPayments = (res) => {
+    if (isBookingComSource(res)) {
+      showNotification('Manual payment option is disabled for Booking.com reservations.', 'warning');
+      return;
+    }
     setSelectedPaymentReservation(res);
     setIsPaymentModalOpen(true);
   };
@@ -787,34 +801,49 @@ export default function ReservationManagementView({ isSubTab = false }) {
                       </div>
                     </td>
 
-                    {/* 8. TOTAL - CLICKABLE TO OPEN BOOKING PAYMENTS MODAL */}
+                    {/* 8. TOTAL - CLICKABLE TO OPEN BOOKING PAYMENTS MODAL (DISABLED FOR BOOKING.COM) */}
                     <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                      <button
-                        onClick={() => handleOpenPayments(res)}
-                        className="group flex items-center space-x-1.5 px-2 py-1 -mx-2 rounded-lg hover:bg-sky-50 text-slate-900 transition text-left"
-                        title="Click to view & collect payments"
-                      >
-                        <span className="font-black text-xs text-slate-900 group-hover:text-sky-700">
-                          ₹{res.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </span>
-                        <CreditCard className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-600 transition" />
-                      </button>
+                      {isBookingComSource(res) ? (
+                        <div className="space-y-0.5">
+                          <span className="font-black text-xs text-slate-900 block">
+                            ₹{res.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          </span>
+                          <span className="inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                            Booking.com OTA
+                          </span>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => handleOpenPayments(res)}
+                          className="group flex items-center space-x-1.5 px-2 py-1 -mx-2 rounded-lg hover:bg-sky-50 text-slate-900 transition text-left cursor-pointer"
+                          title="Click to view & collect payments"
+                        >
+                          <span className="font-black text-xs text-slate-900 group-hover:text-sky-700">
+                            ₹{res.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          </span>
+                          <CreditCard className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-600 transition" />
+                        </button>
+                      )}
                     </td>
 
                     {/* 9. OUTSTANDING */}
                     <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                      {res.due > 0 ? (
+                      {isCancelledReservation(res) ? (
+                        <span className="text-slate-400 text-[11px] font-medium">Cancelled</span>
+                      ) : isBookingComSource(res) ? (
+                        <span className="text-blue-700 text-[10.5px] font-bold">OTA Managed</span>
+                      ) : res.due > 0 ? (
                         <span className="font-bold text-xs text-rose-600">
                           ₹{res.due.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </span>
                       ) : (
-                        <span className="text-slate-400 font-medium">₹0.00</span>
+                        <span className="text-emerald-600 font-bold text-xs">Settled</span>
                       )}
                     </td>
 
-                    {/* 10. FRONT DESK ACTIONS (Check-In, Check-Out, Folio & Booking Invoice) */}
+                    {/* 10. FRONT DESK ACTIONS (Check-In, Check-Out, Revert Checkout, Settle, Profile & Invoice) */}
                     <td className="py-3.5 px-4 align-top whitespace-nowrap text-center">
-                      <div className="flex items-center justify-center gap-1.5">
+                      <div className="flex items-center justify-center flex-wrap gap-1.5">
                         {(['CONFIRMED', 'PENDING', 'RESERVED'].includes(res.status)) && (
                           <button
                             onClick={() => setCheckInModalRes(res)}
@@ -865,14 +894,84 @@ export default function ReservationManagementView({ isSubTab = false }) {
                           </>
                         )}
 
-                        <button
-                          onClick={() => setCollectPaymentModalRes(res)}
-                          className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition border border-indigo-200 cursor-pointer"
-                          title="Collect Front Desk Payment"
-                        >
-                          <Receipt className="w-3 h-3" />
-                          <span>Collect ₹</span>
-                        </button>
+                        {isCheckedOutStatus(res.status) && revertCheckoutReservation && (
+                          <button
+                            onClick={() => revertCheckoutReservation(res.id)}
+                            className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition cursor-pointer"
+                            title="Revert accidental checkout and restore stay status"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Revert Checkout</span>
+                          </button>
+                        )}
+
+                        {!isBookingComSource(res) && !isCancelledReservation(res) && (
+                          <>
+                            {res.due > 0 && (
+                              <button
+                                onClick={() => setCollectPaymentModalRes(res)}
+                                className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition border border-indigo-200 cursor-pointer"
+                                title="Collect Front Desk Payment"
+                              >
+                                <Receipt className="w-3 h-3" />
+                                <span>Collect ₹</span>
+                              </button>
+                            )}
+                            {settleReservation && (
+                              <button
+                                onClick={() =>
+                                  settleReservation(res.id, {
+                                    settle: res.payment !== 'PAID',
+                                    paymentMode: res.paymentMode || 'UPI'
+                                  })
+                                }
+                                className={`px-2 py-1 rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition border cursor-pointer ${
+                                  res.payment === 'PAID'
+                                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                                }`}
+                                title={res.payment === 'PAID' ? 'Revert payment settlement back to Pending' : 'Mark booking settled in full'}
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>{res.payment === 'PAID' ? 'Revert Settle' : 'Settle'}</span>
+                              </button>
+                            )}
+                          </>
+                        )}
+
+                        {openReservationDetails && (
+                          <button
+                            onClick={() => openReservationDetails(res)}
+                            className="px-2 py-1 bg-white hover:bg-indigo-50 text-indigo-700 rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition border border-indigo-200 cursor-pointer"
+                            title="Edit Complete Profile, ID Scans & Driver Info"
+                          >
+                            <User className="w-3 h-3" />
+                            <span>Profile</span>
+                          </button>
+                        )}
+
+                        {(res.driverPhone || res.driver_phone) && (
+                          <a
+                            href={buildDriverWhatsAppUrl({
+                              driverName: res.driverName || res.driver_name,
+                              driverPhone: res.driverPhone || res.driver_phone,
+                              guestName: res.guest,
+                              guestPhone: res.phone,
+                              roomNumber: res.room_number,
+                              hotelName: currentHotel?.name || 'Hotel',
+                              hotelAddress: currentHotel?.address || '',
+                              hotelPhone: currentHotel?.mobile || '',
+                              checkIn: res.checkIn,
+                              checkOut: res.checkOut
+                            })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition"
+                            title={`WhatsApp Driver (${res.driverName || res.driver_name || res.driverPhone || res.driver_phone})`}
+                          >
+                            <MessageCircle className="w-3 h-3" />
+                          </a>
+                        )}
 
                         <button
                           onClick={() => setInvoiceModalData(res)}
@@ -880,7 +979,7 @@ export default function ReservationManagementView({ isSubTab = false }) {
                           title="View & Print Official Booking Invoice"
                         >
                           <Printer className="w-3 h-3 text-slate-600" />
-                          <span>Booking Invoice</span>
+                          <span>Invoice</span>
                         </button>
                       </div>
                     </td>
@@ -1075,31 +1174,60 @@ export default function ReservationManagementView({ isSubTab = false }) {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-3 bg-sky-50 rounded-xl border border-sky-200 text-sky-900">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-sky-50 rounded-xl border border-sky-200 text-sky-900">
                 <div>
                   <span className="font-bold block">Total Tariff: ₹{inspectedReservation.total.toLocaleString()}</span>
-                  <span className="text-[11px] text-sky-700">Paid: ₹{inspectedReservation.paid.toLocaleString()}</span>
+                  {isBookingComSource(inspectedReservation) ? (
+                    <span className="text-[11px] text-blue-700 font-semibold">Booking.com (OTA Managed)</span>
+                  ) : (
+                    <span className="text-[11px] text-sky-700">Paid: ₹{inspectedReservation.paid.toLocaleString()}</span>
+                  )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {openReservationDetails && (
+                    <button
+                      onClick={() => {
+                        const target = inspectedReservation;
+                        setInspectedReservation(null);
+                        openReservationDetails(target);
+                      }}
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-xs shadow-2xs cursor-pointer"
+                    >
+                      Edit Full Profile &amp; ID
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       setFolioActiveRsvn(inspectedReservation);
                       setIsFolioModalOpen(true);
                       setInspectedReservation(null);
                     }}
-                    className="px-3 py-1.5 bg-[#0e4860] hover:bg-[#135d7c] text-white rounded-lg font-bold text-xs shadow-2xs"
+                    className="px-3 py-1.5 bg-[#0e4860] hover:bg-[#135d7c] text-white rounded-lg font-bold text-xs shadow-2xs cursor-pointer"
                   >
-                    Open Folio & Ledger
+                    Open Folio &amp; Ledger
                   </button>
-                  <button
-                    onClick={() => {
-                      setInspectedReservation(null);
-                      handleOpenPayments(inspectedReservation);
-                    }}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-2xs"
-                  >
-                    Collect Payment
-                  </button>
+                  {isCheckedOutStatus(inspectedReservation.status) && revertCheckoutReservation && (
+                    <button
+                      onClick={async () => {
+                        const r = await revertCheckoutReservation(inspectedReservation.id);
+                        if (r?.success) setInspectedReservation(null);
+                      }}
+                      className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-bold text-xs shadow-2xs cursor-pointer"
+                    >
+                      Revert Checkout
+                    </button>
+                  )}
+                  {!isBookingComSource(inspectedReservation) && !isCancelledReservation(inspectedReservation) && (
+                    <button
+                      onClick={() => {
+                        setInspectedReservation(null);
+                        handleOpenPayments(inspectedReservation);
+                      }}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-2xs cursor-pointer"
+                    >
+                      Collect Payment
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

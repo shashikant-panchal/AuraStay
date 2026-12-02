@@ -10,6 +10,7 @@ import {
   BarChart2
 } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
+import { isActiveRevenueReservation, isCancelledReservation } from '../../utils/bookingHelpers';
 
 export default function TodayGlanceRevenueCard({ enrichedRooms = [] }) {
   const { 
@@ -44,7 +45,7 @@ export default function TodayGlanceRevenueCard({ enrichedRooms = [] }) {
   }, [workingDate]);
 
   const isReservationToday = (r) => {
-    if (r.status === 'CANCELLED') return false;
+    if (!isActiveRevenueReservation(r)) return false;
     const cIn = String(r.checkIn || r.check_in || '').slice(0, 10);
     const cOut = String(r.checkOut || r.check_out || '').slice(0, 10);
     const created = String(r.createdAt || r.created_at || '').slice(0, 10);
@@ -105,10 +106,10 @@ export default function TodayGlanceRevenueCard({ enrichedRooms = [] }) {
     const arrVal = utilizedCount > 0 ? Math.round(liveTodayRevenue / utilizedCount) : (liveTodayRevenue > 0 ? liveTodayRevenue : 0);
     const revparVal = totalRoomsCount > 0 ? Math.round(liveTodayRevenue / totalRoomsCount) : 0;
 
-    // Month to date calculations from real reservations
+    // Month to date calculations from real reservations (strictly non-cancelled bookings)
     const currentMonthPrefix = todayDateStr.slice(0, 7); // e.g. "2026-11"
     const mtdReservations = (reservations || []).filter(r => {
-      if (r.status === 'CANCELLED') return false;
+      if (!isActiveRevenueReservation(r)) return false;
       const cIn = String(r.checkIn || r.check_in || '');
       const created = String(r.createdAt || r.created_at || '');
       return cIn.startsWith(currentMonthPrefix) || created.startsWith(currentMonthPrefix);
@@ -174,7 +175,7 @@ export default function TodayGlanceRevenueCard({ enrichedRooms = [] }) {
   const sourcesData = useMemo(() => {
     const currentMonthPrefix = todayDateStr.slice(0, 7);
     const pool = (reservations || []).filter(r => {
-      if (r.status === 'CANCELLED') return false;
+      if (!isActiveRevenueReservation(r)) return false;
       if (sourcePeriod === 'TONIGHT') {
         return isReservationToday(r);
       } else {
@@ -231,8 +232,9 @@ export default function TodayGlanceRevenueCard({ enrichedRooms = [] }) {
   const pickupStats = useMemo(() => {
     const list = reservations || [];
 
-    // Booked today
+    // Booked today (strictly non-cancelled bookings only for accurate revenue)
     const bookedTodayList = list.filter(r => {
+      if (!isActiveRevenueReservation(r)) return false;
       const created = String(r.createdAt || r.created_at || '').slice(0, 10);
       const cIn = String(r.checkIn || r.check_in || '').slice(0, 10);
       return created === todayDateStr || cIn === todayDateStr;
@@ -243,7 +245,7 @@ export default function TodayGlanceRevenueCard({ enrichedRooms = [] }) {
     const directCount = bookedTodayList.filter(r => !String(r.source || '').toLowerCase().includes('ota') && !String(r.source || '').toLowerCase().includes('walk')).length;
 
     // Cancelled bookings
-    const cancelledCount = list.filter(r => r.status === 'CANCELLED').length;
+    const cancelledCount = list.filter(isCancelledReservation).length;
 
     // On the books (Next 7 days)
     const todayObj = new Date(todayDateStr);
@@ -252,7 +254,7 @@ export default function TodayGlanceRevenueCard({ enrichedRooms = [] }) {
     const next7Str = next7Obj.toISOString().slice(0, 10);
 
     const upcomingList = list.filter(r => {
-      if (r.status === 'CANCELLED') return false;
+      if (!isActiveRevenueReservation(r)) return false;
       const cIn = String(r.checkIn || r.check_in || '').slice(0, 10);
       return cIn > todayDateStr && cIn <= next7Str;
     });

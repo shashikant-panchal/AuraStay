@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useDashboard } from '../../context/DashboardContext';
+import { isActiveRevenueReservation } from '../../utils/bookingHelpers';
 import { 
   Building2, 
   Home, 
@@ -262,8 +263,8 @@ export default function DayViewOperations() {
             <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">BOOKINGS</span>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-black text-slate-900">{reservations.length}</div>
-            <div className="text-[11px] font-medium text-slate-500 mt-0.5">Total Bookings</div>
+            <div className="text-2xl font-black text-slate-900">{reservations.filter(isActiveRevenueReservation).length}</div>
+            <div className="text-[11px] font-medium text-slate-500 mt-0.5">Active Bookings (Excl. Cancelled)</div>
           </div>
         </div>
       </div>
@@ -277,8 +278,8 @@ export default function DayViewOperations() {
           </div>
           <div>
             <div className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wider">SALES</div>
-            <div className="text-2xl font-black text-slate-900">₹{reservations.reduce((acc, r) => acc + (Number(r.amount) || 0), 0).toFixed(2)}</div>
-            <div className="text-xs text-slate-500 mt-0.5">Today Gross Revenue</div>
+            <div className="text-2xl font-black text-slate-900">₹{reservations.filter(isActiveRevenueReservation).reduce((acc, r) => acc + (Number(r.amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+            <div className="text-xs text-slate-500 mt-0.5">Booked Gross Revenue</div>
           </div>
         </div>
 
@@ -301,7 +302,7 @@ export default function DayViewOperations() {
           </div>
           <div>
             <div className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wider">PAYMENTS</div>
-            <div className="text-2xl font-black text-slate-900">₹{reservations.filter(r => r.payment === 'PAID').reduce((acc, r) => acc + (Number(r.amount) || 0), 0).toFixed(2)}</div>
+            <div className="text-2xl font-black text-slate-900">₹{reservations.filter(isActiveRevenueReservation).reduce((acc, r) => acc + (r.payment === 'PAID' ? (Number(r.paid) || Number(r.amount) || 0) : (Number(r.paid) || 0)), 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
             <div className="text-xs text-slate-500 mt-0.5">Total Collections</div>
           </div>
         </div>

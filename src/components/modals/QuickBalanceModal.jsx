@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, CreditCard, CheckCircle2, DollarSign, Receipt, ArrowRight, ShieldCheck, Wallet, Smartphone, Banknote } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
+import { isBookingComSource } from '../../utils/bookingHelpers';
 
 export default function QuickBalanceModal({ isOpen, onClose, room, reservation, onOpenFullFolio }) {
   const { showNotification, updateReservationPayment } = useDashboard();
@@ -11,6 +12,29 @@ export default function QuickBalanceModal({ isOpen, onClose, room, reservation, 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen || !room) return null;
+
+  if (isBookingComSource(reservation) || isBookingComSource(room)) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
+        <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 className="text-base font-black text-slate-900">Booking.com OTA Managed</h3>
+            <button onClick={onClose} className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs text-slate-600 bg-blue-50 border border-blue-200 rounded-xl p-3.5">
+            Manual quick payment collection is disabled for <strong>Booking.com</strong> reservations.
+          </p>
+          <div className="flex justify-end">
+            <button onClick={onClose} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer">
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const roomNum = String(room.room_number || room.roomNumber || room.number);
   const guestName = reservation?.guest || reservation?.name || room.guest || 'In-House Guest';

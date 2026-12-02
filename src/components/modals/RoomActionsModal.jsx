@@ -21,6 +21,7 @@ import {
   UserCheck,
   Edit3
 } from 'lucide-react';
+import { isBookingComSource } from '../../utils/bookingHelpers';
 
 export default function RoomActionsModal({ isOpen, onClose, room, onAction }) {
   // Close on Escape key press
@@ -42,6 +43,7 @@ export default function RoomActionsModal({ isOpen, onClose, room, onAction }) {
   const isVacant = room.effectiveStatus === 'VACANT';
   const isDirty = room.effectiveStatus === 'DIRTY';
   const isBlocked = room.effectiveStatus === 'BLOCKED';
+  const isBookingCom = isBookingComSource(room);
 
   const formatCheckInBadge = (ts) => {
     if (!ts) return '';
@@ -209,26 +211,28 @@ export default function RoomActionsModal({ isOpen, onClose, room, onAction }) {
                   <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 transition" />
                 </button>
 
-                {/* Quick Balance / Settle */}
-                <button
-                  onClick={() => handleSelectAction('balance')}
-                  className="group p-3 rounded-2xl border border-emerald-100 hover:border-emerald-300 bg-emerald-50/40 hover:bg-emerald-50/80 transition-all text-left flex items-center justify-between shadow-2xs"
-                >
-                  <div className="flex items-center space-x-3">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs group-hover:scale-105 transition-transform">
-                      <CreditCard className="w-4 h-4" />
+                {/* Quick Balance / Settle (Hidden for Booking.com reservations) */}
+                {!isBookingCom && (
+                  <button
+                    onClick={() => handleSelectAction('balance')}
+                    className="group p-3 rounded-2xl border border-emerald-100 hover:border-emerald-300 bg-emerald-50/40 hover:bg-emerald-50/80 transition-all text-left flex items-center justify-between shadow-2xs"
+                  >
+                    <div className="flex items-center space-x-3">
+                      <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs group-hover:scale-105 transition-transform">
+                        <CreditCard className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900 group-hover:text-emerald-900">
+                          Quick Payment Popover
+                        </h4>
+                        <p className="text-[10px] text-slate-500">
+                          Instant UPI/Card/Cash
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <h4 className="text-xs font-bold text-slate-900 group-hover:text-emerald-900">
-                        Quick Payment Popover
-                      </h4>
-                      <p className="text-[10px] text-slate-500">
-                        Instant UPI/Card/Cash
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 transition" />
-                </button>
+                    <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 transition" />
+                  </button>
+                )}
 
                 {/* Guest 360 */}
                 <button
@@ -369,10 +373,10 @@ export default function RoomActionsModal({ isOpen, onClose, room, onAction }) {
                     </div>
                     <div>
                       <h4 className="text-xs font-bold text-slate-900 group-hover:text-emerald-900">
-                        Folio & Collect Advance
+                        {isBookingCom ? 'View Folio & Ledger' : 'Folio & Collect Advance'}
                       </h4>
                       <p className="text-[10px] text-slate-500">
-                        Ledger, payments & charges
+                        {isBookingCom ? 'Charges & invoice (Booking.com OTA)' : 'Ledger, payments & charges'}
                       </p>
                     </div>
                   </div>

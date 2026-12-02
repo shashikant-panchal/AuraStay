@@ -26,13 +26,32 @@ import {
   Sparkles,
   ExternalLink,
   Eye,
-  Trash2
+  Trash2,
+  Edit3,
+  MessageCircle,
+  Car,
+  ShieldCheck,
+  Check
 } from 'lucide-react';
+import IdDocumentScanner from '../common/IdDocumentScanner';
+import {
+  isActiveRevenueReservation,
+  isCheckedOutStatus,
+  buildDriverWhatsAppUrl
+} from '../../utils/bookingHelpers';
 
 const DEFAULT_HOTEL_GUESTS = [];
 
 export default function GuestsView() {
-  const { navigateTo, showNotification, reservations = [] } = useDashboard();
+  const {
+    currentHotel,
+    navigateTo,
+    showNotification,
+    reservations = [],
+    updateReservationProfile,
+    fetchReservationIdPhotos,
+    revertCheckoutReservation
+  } = useDashboard();
 
   // Search Criteria
   const [searchBy, setSearchBy] = useState('Email'); // 'Email' | 'Phone' | 'Name' | 'Company'
@@ -45,18 +64,39 @@ export default function GuestsView() {
   const [customGuests, setCustomGuests] = useState([]);
 
   const guestsList = useMemo(() => {
-    const resGuests = (reservations || []).map((r, i) => ({
-      id: r.id || `GST-${i + 1}`,
-      name: r.guest || 'Guest',
-      email: r.guestEmail || '',
-      phone: r.guestPhone || '',
-      company: r.source || 'Direct',
-      room: r.room || '—',
-      loyalty: 'Silver',
-      kyc: 'Verified',
-      status: r.status === 'CHECKED_IN' ? 'IN-HOUSE' : r.status,
-      lifetimeSpend: Number(r.amount) || 0
-    }));
+    const resGuests = (reservations || []).map((r, i) => {
+      const countsTowardRev = isActiveRevenueReservation(r);
+      return {
+        id: r.id || `GST-${i + 1}`,
+        isReservation: true,
+        name: r.guest || 'Guest',
+        email: r.guestEmail || r.guest_email || '',
+        phone: r.guestPhone || r.guest_phone || '',
+        company: r.organisation || r.source || 'Direct',
+        organisation: r.organisation || '',
+        gstin: r.gstin || '',
+        city: r.idCity || r.guest_id_city || '',
+        country: r.guestCountry || r.guest_country || 'India',
+        idType: r.idType || r.guest_id_type || 'Aadhaar Card',
+        idNumber: r.idNumber || r.guest_id_number || '',
+        driverName: r.driverName || r.driver_name || '',
+        driverPhone: r.driverPhone || r.driver_phone || '',
+        notes: r.notes || '',
+        specialRequests: r.specialRequests || r.special_requests || '',
+        hasIdPhoto: Boolean(r.hasIdPhoto || r.has_id_photo),
+        room: r.room || '—',
+        roomNumber: r.room_number || '',
+        checkIn: r.checkIn || r.check_in || '',
+        checkOut: r.checkOut || r.check_out || '',
+        loyalty: r.vipTier || r.vip_tier || 'Silver',
+        kyc: r.idNumber || r.guest_id_number ? `${r.idType || 'ID'} Verified` : 'Pending KYC',
+        stays: countsTowardRev ? 1 : 0,
+        status: r.status === 'CHECKED_IN' ? 'IN-HOUSE' : r.status,
+        rawStatus: r.status,
+        lifetimeSpend: countsTowardRev ? (Number(r.amount) || 0) : 0,
+        rawRes: r
+      };
+    });
     return [...customGuests, ...resGuests];
   }, [reservations, customGuests]);
 
@@ -64,6 +104,98 @@ export default function GuestsView() {
   const [isAddGuestModalOpen, setIsAddGuestModalOpen] = useState(false);
   const [isUploadCsvModalOpen, setIsUploadCsvModalOpen] = useState(false);
   const [selectedGuestProfile, setSelectedGuestProfile] = useState(null);
+  const [isEditingGuestProfile, setIsEditingGuestProfile] = useState(false);
+  const [isSavingGuestProfile, setIsSavingGuestProfile] = useState(false);
+  const [guestEditDraft, setGuestEditDraft] = useState({});
+  const [guestIdPhotos, setGuestIdPhotos] = useState([]);
+  const [isLoadingGuestPhotos, setIsLoadingGuestPhotos] = useState(false);
+
+  const openGuestProfileModal = (guest) => {
+    setSelectedGuestProfile(guest);
+    setIsEditingGuestProfile(false);
+    setGuestEditDraft({
+      guest: guest.name || '',
+      guest_phone: guest.phone || '',
+      guest_email: guest.email || '',
+      guest_id_city: guest.city || '',
+      guest_country: guest.country || 'India',
+      organisation: guest.organisation || '',
+      gstin: guest.gstin || '',
+      vip_tier: guest.loyalty || 'Regular',
+      guest_id_type: guest.idType || 'Aadhaar Card',
+      guest_id_number: guest.idNumber || '',
+      driver_name: guest.driverName || '',
+      driver_phone: guest.driverPhone || '',
+      notes: guest.notes || '',
+      special_requests: guest.specialRequests || ''
+    });
+    setGuestIdPhotos([]);
+    if (guest.isReservation && guest.hasIdPhoto && fetchReservationIdPhotos) {
+      setIsLoadingGuestPhotos(true);
+      fetchReservationIdPhotos(guest.id)
+        .then(list => setGuestIdPhotos(Array.isArray(list) ? list : []))
+        .finally(() => setIsLoadingGuestPhotos(false));
+    }
+  };
+
+  const handleSaveEditedGuestProfile = async (e) => {
+    e.preventDefault();
+    if (!selectedGuestProfile || !guestEditDraft.guest?.trim()) return;
+    if (selectedGuestProfile.isReservation && updateReservationProfile) {
+      setIsSavingGuestProfile(true);
+      try {
+        const res = await updateReservationProfile(selectedGuestProfile.id, {
+          ...guestEditDraft,
+          guest_id_photos: guestIdPhotos
+        });
+        if (res?.success) {
+          setSelectedGuestProfile(prev =>
+            prev
+              ? {
+                  ...prev,
+                  name: guestEditDraft.guest.trim(),
+                  phone: guestEditDraft.guest_phone,
+                  email: guestEditDraft.guest_email,
+                  city: guestEditDraft.guest_id_city,
+                  country: guestEditDraft.guest_country,
+                  organisation: guestEditDraft.organisation,
+                  company: guestEditDraft.organisation || prev.company,
+                  gstin: guestEditDraft.gstin,
+                  loyalty: guestEditDraft.vip_tier,
+                  idType: guestEditDraft.guest_id_type,
+                  idNumber: guestEditDraft.guest_id_number,
+                  driverName: guestEditDraft.driver_name,
+                  driverPhone: guestEditDraft.driver_phone,
+                  notes: guestEditDraft.notes,
+                  specialRequests: guestEditDraft.special_requests,
+                  hasIdPhoto: guestIdPhotos.length > 0
+                }
+              : prev
+          );
+          setIsEditingGuestProfile(false);
+        }
+      } finally {
+        setIsSavingGuestProfile(false);
+      }
+    } else {
+      setCustomGuests(prev =>
+        prev.map(g =>
+          g.id === selectedGuestProfile.id
+            ? {
+                ...g,
+                name: guestEditDraft.guest.trim(),
+                phone: guestEditDraft.guest_phone,
+                email: guestEditDraft.guest_email,
+                company: guestEditDraft.organisation || g.company,
+                loyalty: guestEditDraft.vip_tier
+              }
+            : g
+        )
+      );
+      setIsEditingGuestProfile(false);
+      showNotification('Guest profile updated.');
+    }
+  };
 
   // New Guest Form
   const [newGuest, setNewGuest] = useState({
@@ -492,8 +624,8 @@ export default function GuestsView() {
 
                     <td className="py-3.5 px-3 text-right">
                       <button
-                        onClick={() => setSelectedGuestProfile(g)}
-                        className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded text-xs font-bold text-[#0e4860] transition"
+                        onClick={() => openGuestProfileModal(g)}
+                        className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded text-xs font-bold text-[#0e4860] transition cursor-pointer"
                       >
                         Profile ↗
                       </button>
@@ -741,68 +873,345 @@ export default function GuestsView() {
         </div>
       )}
 
-      {/* 8. GUEST PROFILE DETAILS MODAL */}
+      {/* 8. GUEST PROFILE DETAILS & COMPLETE EDIT MODAL */}
       {selectedGuestProfile && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden">
-            <div className="px-6 py-4 bg-[#0e4860] text-white flex items-center justify-between">
-              <div>
-                <h3 className="font-bold text-base">{selectedGuestProfile.name}</h3>
-                <p className="text-xs text-sky-200">{selectedGuestProfile.company} • {selectedGuestProfile.id}</p>
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="px-6 py-4 bg-[#0e4860] text-white flex items-center justify-between shrink-0 gap-3">
+              <div className="min-w-0">
+                <h3 className="font-bold text-base truncate">{selectedGuestProfile.name}</h3>
+                <p className="text-xs text-sky-200 truncate">{selectedGuestProfile.company} • #{selectedGuestProfile.id}</p>
               </div>
-              <button 
-                onClick={() => setSelectedGuestProfile(null)}
-                className="text-white/80 hover:text-white p-1 rounded-lg"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <div>
-                  <span className="text-slate-400 font-medium block">Phone</span>
-                  <span className="font-bold text-slate-900">{selectedGuestProfile.phone}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 font-medium block">Email</span>
-                  <span className="font-bold text-slate-900">{selectedGuestProfile.email}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 font-medium block">Loyalty Tier</span>
-                  <span className="font-bold text-purple-700 flex items-center gap-1">
-                    <Crown className="w-3.5 h-3.5" /> {selectedGuestProfile.loyalty}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-400 font-medium block">KYC Status</span>
-                  <span className="font-bold text-emerald-700 flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> {selectedGuestProfile.kyc}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex justify-between items-center p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
-                <div>
-                  <span className="font-bold text-emerald-950 block">Lifetime Total Spend: ₹{selectedGuestProfile.lifetimeSpend.toLocaleString()}</span>
-                  <span className="text-[11px] text-emerald-700">{selectedGuestProfile.stays} Completed Stays at AuraStay Suite</span>
-                </div>
+              <div className="flex items-center gap-2 shrink-0">
                 <button
-                  onClick={() => {
-                    setSelectedGuestProfile(null);
-                    navigateTo('reservation-management');
-                  }}
-                  className="px-3 py-1.5 bg-[#0e4860] hover:bg-[#135d7c] text-white rounded-lg font-bold text-xs"
+                  type="button"
+                  onClick={() => setIsEditingGuestProfile(prev => !prev)}
+                  className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  Book New Stay
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>{isEditingGuestProfile ? 'Cancel Edit' : 'Edit Full Profile'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedGuestProfile(null)}
+                  className="text-white/80 hover:text-white p-1 rounded-lg cursor-pointer"
+                >
+                  ✕
                 </button>
               </div>
             </div>
 
-            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+            <div className="p-6 overflow-y-auto space-y-4 text-xs">
+              {isEditingGuestProfile ? (
+                <form onSubmit={handleSaveEditedGuestProfile} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Full Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={guestEditDraft.guest || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, guest: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Phone</label>
+                      <input
+                        type="text"
+                        value={guestEditDraft.guest_phone || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, guest_phone: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Email</label>
+                      <input
+                        type="email"
+                        value={guestEditDraft.guest_email || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, guest_email: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">City</label>
+                      <input
+                        type="text"
+                        value={guestEditDraft.guest_id_city || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, guest_id_city: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Country</label>
+                      <input
+                        type="text"
+                        value={guestEditDraft.guest_country || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, guest_country: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Loyalty / VIP Tier</label>
+                      <select
+                        value={guestEditDraft.vip_tier || 'Regular'}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, vip_tier: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 bg-white"
+                      >
+                        <option value="Regular">Regular</option>
+                        <option value="Silver">Silver</option>
+                        <option value="Gold VIP">Gold VIP</option>
+                        <option value="Platinum">Platinum</option>
+                        <option value="Corporate">Corporate</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Company / Organisation</label>
+                      <input
+                        type="text"
+                        value={guestEditDraft.organisation || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, organisation: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">GSTIN</label>
+                      <input
+                        type="text"
+                        value={guestEditDraft.gstin || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, gstin: e.target.value.toUpperCase() }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono font-semibold text-slate-900 uppercase"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">ID Type</label>
+                      <select
+                        value={guestEditDraft.guest_id_type || 'Aadhaar Card'}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, guest_id_type: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 bg-white"
+                      >
+                        <option value="Aadhaar Card">Aadhaar Card</option>
+                        <option value="Passport">Passport</option>
+                        <option value="Driving License">Driving License</option>
+                        <option value="Voter ID">Voter ID</option>
+                        <option value="PAN Card">PAN Card</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">ID Number</label>
+                      <input
+                        type="text"
+                        value={guestEditDraft.guest_id_number || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, guest_id_number: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono font-semibold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Driver Name</label>
+                      <input
+                        type="text"
+                        value={guestEditDraft.driver_name || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, driver_name: e.target.value }))}
+                        placeholder="Driver full name"
+                        className="w-full px-3 py-2 border border-emerald-300 rounded-lg text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Driver Phone (WhatsApp)</label>
+                      <input
+                        type="text"
+                        value={guestEditDraft.driver_phone || ''}
+                        onChange={e => setGuestEditDraft(p => ({ ...p, driver_phone: e.target.value }))}
+                        placeholder="+91 98765 00000"
+                        className="w-full px-3 py-2 border border-emerald-300 rounded-lg text-xs font-mono font-semibold text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  {selectedGuestProfile.isReservation && (
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                      {isLoadingGuestPhotos ? (
+                        <div className="text-[11px] text-slate-500">Loading ID photos...</div>
+                      ) : (
+                        <IdDocumentScanner
+                          photos={guestIdPhotos}
+                          onChange={setGuestIdPhotos}
+                          maxPhotos={2}
+                          guestName={guestEditDraft.guest || selectedGuestProfile.name}
+                          idType={guestEditDraft.guest_id_type || 'Govt ID'}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Notes / Special Requests</label>
+                    <textarea
+                      rows={2}
+                      value={guestEditDraft.notes || ''}
+                      onChange={e => setGuestEditDraft(p => ({ ...p, notes: e.target.value }))}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs text-slate-900"
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingGuestProfile(false)}
+                      className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingGuestProfile}
+                      className="px-5 py-2 rounded-lg bg-[#0e4860] hover:bg-[#135d7c] disabled:opacity-50 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{isSavingGuestProfile ? 'Saving...' : 'Save Complete Profile'}</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                    <div>
+                      <span className="text-slate-400 font-medium block">Phone</span>
+                      <span className="font-bold text-slate-900">{selectedGuestProfile.phone || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-medium block">Email</span>
+                      <span className="font-bold text-slate-900 break-all">{selectedGuestProfile.email || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-medium block">Loyalty Tier</span>
+                      <span className="font-bold text-purple-700 flex items-center gap-1">
+                        <Crown className="w-3.5 h-3.5" /> {selectedGuestProfile.loyalty}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-medium block">KYC / ID Proof</span>
+                      <span className="font-bold text-emerald-700 flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5" /> {selectedGuestProfile.idType}: {selectedGuestProfile.idNumber || 'Not Added'}
+                      </span>
+                    </div>
+                    {(selectedGuestProfile.organisation || selectedGuestProfile.gstin) && (
+                      <div className="col-span-2">
+                        <span className="text-slate-400 font-medium block">Company / GSTIN</span>
+                        <span className="font-bold text-slate-900">
+                          {[selectedGuestProfile.organisation, selectedGuestProfile.gstin].filter(Boolean).join(' • ')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Saved ID Photos */}
+                  {selectedGuestProfile.isReservation && (
+                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-700 uppercase text-[10px] tracking-wider">Customer ID Photos / Scans</span>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingGuestProfile(true)}
+                          className="text-[11px] font-bold text-[#0e4860] hover:underline cursor-pointer"
+                        >
+                          {guestIdPhotos.length > 0 ? 'Update Scans' : '+ Add / Scan ID'}
+                        </button>
+                      </div>
+                      {isLoadingGuestPhotos ? (
+                        <div className="text-[11px] text-slate-500">Loading ID photos...</div>
+                      ) : guestIdPhotos.length > 0 ? (
+                        <IdDocumentScanner photos={guestIdPhotos} readOnly compact guestName={selectedGuestProfile.name} idType={selectedGuestProfile.idType} />
+                      ) : (
+                        <div className="text-[11px] text-slate-500">No ID scans uploaded yet.</div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Driver Info & WhatsApp */}
+                  <div className="bg-emerald-50/60 p-3.5 rounded-xl border border-emerald-200 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <Car className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <div>
+                        <span className="text-[10px] font-bold text-emerald-900 uppercase block">Driver Info</span>
+                        <span className="font-bold text-slate-900">
+                          {selectedGuestProfile.driverName || selectedGuestProfile.driverPhone
+                            ? `${selectedGuestProfile.driverName || 'Assigned Driver'}${selectedGuestProfile.driverPhone ? ` • ${selectedGuestProfile.driverPhone}` : ''}`
+                            : 'No driver added'}
+                        </span>
+                      </div>
+                    </div>
+                    {selectedGuestProfile.driverPhone ? (
+                      <a
+                        href={buildDriverWhatsAppUrl({
+                          driverName: selectedGuestProfile.driverName,
+                          driverPhone: selectedGuestProfile.driverPhone,
+                          guestName: selectedGuestProfile.name,
+                          guestPhone: selectedGuestProfile.phone,
+                          roomNumber: selectedGuestProfile.roomNumber || selectedGuestProfile.room,
+                          hotelName: currentHotel?.name || 'Hotel',
+                          hotelAddress: currentHotel?.address || '',
+                          hotelPhone: currentHotel?.mobile || '',
+                          checkIn: selectedGuestProfile.checkIn,
+                          checkOut: selectedGuestProfile.checkOut
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1 shrink-0"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp Driver</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingGuestProfile(true)}
+                        className="px-3 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold text-[11px] cursor-pointer"
+                      >
+                        + Add Driver
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap justify-between items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                    <div>
+                      <span className="font-bold text-emerald-950 block">Booked Spend: ₹{Number(selectedGuestProfile.lifetimeSpend || 0).toLocaleString('en-IN')}</span>
+                      <span className="text-[11px] text-emerald-700">Status: {selectedGuestProfile.status}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {selectedGuestProfile.isReservation && isCheckedOutStatus(selectedGuestProfile.rawStatus) && revertCheckoutReservation && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const r = await revertCheckoutReservation(selectedGuestProfile.id);
+                            if (r?.success) setSelectedGuestProfile(null);
+                          }}
+                          className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-bold text-xs cursor-pointer"
+                        >
+                          Revert Checkout
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedGuestProfile(null);
+                          navigateTo('reservation-management');
+                        }}
+                        className="px-3 py-1.5 bg-[#0e4860] hover:bg-[#135d7c] text-white rounded-lg font-bold text-xs cursor-pointer"
+                      >
+                        Bookings
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
               <button
+                type="button"
                 onClick={() => setSelectedGuestProfile(null)}
-                className="px-4 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-700 font-semibold"
+                className="px-4 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-700 font-semibold cursor-pointer"
               >
                 Close
               </button>

@@ -30,7 +30,9 @@ import {
   Utensils,
   Trash2,
   FileText,
-  UserCheck
+  UserCheck,
+  RotateCcw,
+  MessageCircle
 } from 'lucide-react';
 
 import ShiftRoomModal from '../modals/ShiftRoomModal';
@@ -44,6 +46,12 @@ import CheckInModal from '../modals/CheckInModal';
 import TodayGlanceRevenueCard from '../dashboard/TodayGlanceRevenueCard';
 import { compareCategoryNames, compareRoomNumbers } from '../../utils/roomSort';
 import { getLocalTodayStr, resolveRoomTodayState } from '../../utils/roomState';
+import {
+  isBookingComSource,
+  isCheckedOutStatus,
+  isCancelledReservation,
+  buildDriverWhatsAppUrl
+} from '../../utils/bookingHelpers';
 
 export default function DashboardView() {
   const {
@@ -58,7 +66,10 @@ export default function DashboardView() {
     requestDeleteRoom,
     updateHousekeepingCleanliness,
     checkoutRoom,
-    requestCheckout
+    requestCheckout,
+    openReservationDetails,
+    revertCheckoutReservation,
+    settleReservation
   } = useDashboard();
 
   // Active filters
@@ -166,18 +177,63 @@ export default function DashboardView() {
       // Status filter
       if (statusFilter !== 'ALL' && r.effectiveStatus !== statusFilter) return false;
 
-      // Search query
+      // Search query (matches room #, current/upcoming guest, phone, booking ID, category, driver)
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const matchesNum = r.roomNumber.toLowerCase().includes(q);
         const matchesGuest = r.guestName && r.guestName.toLowerCase().includes(q);
+        const matchesUpcomingGuest = r.upcomingReservation?.guest && String(r.upcomingReservation.guest).toLowerCase().includes(q);
+        const matchesPhone =
+          String(r.activeReservation?.guestPhone || r.activeReservation?.guest_phone || '').toLowerCase().includes(q) ||
+          String(r.upcomingReservation?.guestPhone || r.upcomingReservation?.guest_phone || '').toLowerCase().includes(q);
+        const matchesId =
+          String(r.activeReservation?.id || '').toLowerCase().includes(q) ||
+          String(r.upcomingReservation?.id || '').toLowerCase().includes(q);
+        const matchesDriver =
+          String(r.activeReservation?.driverName || r.activeReservation?.driver_name || '').toLowerCase().includes(q) ||
+          String(r.activeReservation?.driverPhone || r.activeReservation?.driver_phone || '').toLowerCase().includes(q);
         const matchesCat = r.category.toLowerCase().includes(q);
-        if (!matchesNum && !matchesGuest && !matchesCat) return false;
+        if (!matchesNum && !matchesGuest && !matchesUpcomingGuest && !matchesPhone && !matchesId && !matchesDriver && !matchesCat) return false;
       }
 
       return true;
     });
   }, [enrichedRooms, selectedFloor, selectedCategory, statusFilter, searchQuery]);
+
+  // Global Guest & Booking Search across ALL reservations in Overview (0 API calls)
+  const matchingReservations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const statusWeight = (st) => {
+      const u = String(st || '').toUpperCase();
+      if (u === 'CHECKED_IN' || u === 'CHECKEDIN') return 1;
+      if (u === 'CONFIRMED' || u === 'RESERVED' || u === 'PENDING') return 2;
+      if (u === 'CHECKED_OUT' || u === 'CHECKEDOUT') return 3;
+      return 4;
+    };
+    return (reservations || [])
+      .filter(res => {
+        const fields = [
+          res.guest,
+          res.guestPhone,
+          res.guest_phone,
+          res.guestEmail,
+          res.guest_email,
+          res.id,
+          res.room_number,
+          res.room,
+          res.room_type,
+          res.source,
+          res.organisation,
+          res.driverName,
+          res.driver_name,
+          res.driverPhone,
+          res.driver_phone
+        ];
+        return fields.some(val => String(val || '').toLowerCase().includes(q));
+      })
+      .sort((a, b) => statusWeight(a.status) - statusWeight(b.status));
+  }, [reservations, searchQuery]);
 
   // Group rooms by category (Standard -> Deluxe -> Executive -> others, natural room number order)
   const groupedRooms = useMemo(() => {
@@ -461,10 +517,10 @@ export default function DashboardView() {
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Search room number, guest name, or type..."
+            placeholder="Search guest name, phone, booking ID, room #, driver..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-xs font-medium text-slate-800 placeholder-slate-400 focus:ring-2 focus:ring-indigo-900/10 focus:border-indigo-900 outline-none transition-all"
+            className="w-full pl-10 pr-8 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-xs font-medium text-slate-800 placeholder-slate-400 focus:ring-2 focus:ring-indigo-900/10 focus:border-indigo-900 outline-none transition-all"
           />
           {searchQuery && (
             <button
@@ -544,6 +600,193 @@ export default function DashboardView() {
 
         </div>
       </div>
+
+      {/* 3b. Live Guest Search Results across All Reservations (0 API calls) */}
+      {searchQuery.trim() && (
+        <div className="bg-white rounded-3xl p-4 sm:p-5 border border-indigo-200/80 shadow-[0_10px_25px_-5px_rgba(79,70,229,0.08)] space-y-3 animate-in fade-in duration-150">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center">
+                <User className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
+                  Matching Guests &amp; Bookings ({matchingReservations.length})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Instant search across in-house, upcoming, and checked-out guests for &ldquo;{searchQuery.trim()}&rdquo;
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+            >
+              Clear Search
+            </button>
+          </div>
+
+          {matchingReservations.length === 0 ? (
+            <div className="text-xs text-slate-500 bg-slate-50 rounded-2xl p-4 border border-slate-100">
+              No guest bookings matched &ldquo;{searchQuery.trim()}&rdquo;. Check room cards below or try a phone number or booking ID.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[340px] overflow-y-auto pr-1">
+              {matchingReservations.slice(0, 12).map(res => {
+                const stUpper = String(res.status || 'CONFIRMED').toUpperCase();
+                const isCheckedOut = isCheckedOutStatus(stUpper);
+                const isCancelled = isCancelledReservation(res);
+                const isCheckedIn = stUpper === 'CHECKED_IN' || stUpper === 'CHECKEDIN';
+                const isBookingCom = isBookingComSource(res);
+                const roomNum = String(res.room_number || String(res.room || '').replace(/Room\s*/i, '') || 'Unassigned');
+                const matchedRoom = enrichedRooms.find(rm => String(rm.roomNumber) === roomNum);
+                const driverPhone = res.driverPhone || res.driver_phone || '';
+                const driverName = res.driverName || res.driver_name || '';
+                const driverWaUrl = driverPhone
+                  ? buildDriverWhatsAppUrl({
+                      driverName,
+                      driverPhone,
+                      guestName: res.guest,
+                      guestPhone: res.guestPhone || res.guest_phone,
+                      roomNumber: roomNum,
+                      hotelName: currentHotel?.name || 'Hotel',
+                      hotelAddress: currentHotel?.address || '',
+                      hotelPhone: currentHotel?.mobile || '',
+                      checkIn: res.checkIn || res.check_in,
+                      checkOut: res.checkOut || res.check_out
+                    })
+                  : '';
+
+                return (
+                  <div
+                    key={res.id}
+                    className="rounded-2xl border border-slate-200 hover:border-indigo-300 bg-slate-50/60 hover:bg-white p-3 transition flex flex-col justify-between gap-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center flex-wrap gap-1.5">
+                          <span className="font-black text-sm text-slate-900 truncate">{res.guest || 'Guest'}</span>
+                          <span className={`text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full border ${
+                            isCheckedIn
+                              ? 'bg-indigo-100 text-indigo-800 border-indigo-200'
+                              : isCheckedOut
+                                ? 'bg-slate-200 text-slate-700 border-slate-300'
+                                : isCancelled
+                                  ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                  : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                          }`}>
+                            {stUpper.replace('_', ' ')}
+                          </span>
+                          {isBookingCom && (
+                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                              Booking.com
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                          <span className="font-mono font-bold text-slate-800">Room #{roomNum}</span>
+                          <span>•</span>
+                          <span>{String(res.checkIn || res.check_in || '').slice(0, 10)} → {String(res.checkOut || res.check_out || '').slice(0, 10)}</span>
+                          <span>•</span>
+                          <span className="font-mono text-slate-500">#{res.id}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                          {(res.guestPhone || res.guest_phone) && (
+                            <span className="flex items-center gap-1 font-mono">
+                              <Phone className="w-3 h-3 text-slate-400" />
+                              {res.guestPhone || res.guest_phone}
+                            </span>
+                          )}
+                          <span className="font-bold text-slate-700">₹{Number(res.amount || 0).toLocaleString('en-IN')}</span>
+                          {driverName && (
+                            <span className="text-emerald-700 font-semibold">Driver: {driverName}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70">
+                      <button
+                        type="button"
+                        onClick={() => openReservationDetails && openReservationDetails(res)}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer"
+                      >
+                        Full Profile
+                      </button>
+
+                      {!isCheckedIn && !isCheckedOut && !isCancelled && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalRoom(matchedRoom || { roomNumber: roomNum, category: res.room_type, tariff: res.amount });
+                            setModalRes(res);
+                            setIsCheckInModalOpen(true);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer"
+                        >
+                          Check In
+                        </button>
+                      )}
+
+                      {isCheckedOut && revertCheckoutReservation && (
+                        <button
+                          type="button"
+                          onClick={() => revertCheckoutReservation(res.id)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Revert Checkout</span>
+                        </button>
+                      )}
+
+                      {!isBookingCom && !isCancelled && settleReservation && (
+                        <button
+                          type="button"
+                          onClick={() => settleReservation(res.id, { settle: res.payment !== 'PAID', paymentMode: res.paymentMode || 'UPI' })}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer border ${
+                            res.payment === 'PAID'
+                              ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                          }`}
+                        >
+                          {res.payment === 'PAID' ? 'Revert Settle' : 'Settle'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalRoom(matchedRoom || { roomNumber: roomNum, category: res.room_type, tariff: res.amount, guestName: res.guest });
+                          setModalRes(res);
+                          setFolioInitialTab('charges');
+                          setIsFolioModalOpen(true);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold transition cursor-pointer"
+                      >
+                        Folio
+                      </button>
+
+                      {driverWaUrl && (
+                        <a
+                          href={driverWaUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 transition"
+                          title={`WhatsApp Driver ${driverName || driverPhone}`}
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          <span>WA Driver</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 4. Room Categories & 3D Cards */}
       <div className="space-y-6">
