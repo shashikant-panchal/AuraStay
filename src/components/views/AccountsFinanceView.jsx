@@ -206,7 +206,7 @@ export default function AccountsFinanceView() {
           () => Promise.all([
             supabase
               .from('financial_invoices')
-              .select('id, client_name, client_phone, category, subtotal, cgst, sgst, total_amount, paid_amount, payment_mode, status, created_at')
+              .select('id, reservation_id, client_name, client_phone, category, subtotal, cgst, sgst, total_amount, paid_amount, payment_mode, status, created_at')
               .eq('hotel_id', hotelId)
               .order('created_at', { ascending: false })
               .range(0, 199),
@@ -223,7 +223,11 @@ export default function AccountsFinanceView() {
         if (!isMounted) return;
 
         if (invRes.data && invRes.data.length > 0) {
-          const mappedInvs = invRes.data.map(inv => {
+          // Exclude reservation folio rows (FOL-* / reservation_id set) so they are never double-counted with reservationInvoices
+          const standaloneOnly = invRes.data.filter(
+            inv => !inv.reservation_id && !String(inv.id || '').toUpperCase().startsWith('FOL-')
+          );
+          const mappedInvs = standaloneOnly.map(inv => {
             const sub = Number(inv.subtotal) || 0;
             const cgst = Number(inv.cgst) || 0;
             const sgst = Number(inv.sgst) || 0;

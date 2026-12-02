@@ -263,7 +263,12 @@ export default function DashboardView() {
   const occupancyRate = totalCount > 0 ? Math.round(((occupiedCount + reservedCount) / totalCount) * 100) : 0;
   const totalRevenue = enrichedRooms
     .filter(r => r.effectiveStatus === 'OCCUPIED' || r.effectiveStatus === 'RESERVED')
-    .reduce((sum, r) => sum + r.tariff, 0);
+    .reduce((sum, r) => {
+      const activeAmt = r.activeReservation && !isCancelledReservation(r.activeReservation)
+        ? Number(r.activeReservation.amount || r.activeReservation.total || 0)
+        : 0;
+      return sum + (activeAmt > 0 ? activeAmt : (Number(r.tariff) || 0));
+    }, 0);
 
   // Toggle category accordion
   const toggleCategory = (cat) => {

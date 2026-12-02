@@ -36,6 +36,7 @@ import {
 import IdDocumentScanner from '../common/IdDocumentScanner';
 import {
   isActiveRevenueReservation,
+  isCancelledReservation,
   isCheckedOutStatus,
   buildDriverWhatsAppUrl
 } from '../../utils/bookingHelpers';
@@ -53,22 +54,52 @@ export default function GuestsView() {
     revertCheckoutReservation
   } = useDashboard();
 
-  // Search Criteria
-  const [searchBy, setSearchBy] = useState('Email'); // 'Email' | 'Phone' | 'Name' | 'Company'
+  // Search & Status Filter Criteria
+  const [searchBy, setSearchBy] = useState('All'); // 'All' | 'Name' | 'Phone' | 'Email' | 'Company'
   const [searchQuery, setSearchQuery] = useState('');
-  const [hasSearched, setHasSearched] = useState(false);
+  const [statusTab, setStatusTab] = useState('ACTIVE'); // 'ACTIVE' | 'IN-HOUSE' | 'CONFIRMED' | 'CHECKED_OUT' | 'CANCELLED' | 'ALL'
 
-  // Guest dataset (starts empty if user wants initial zero state, or toggleable)
-  // Initially we provide state that matches the screenshot (0 guests / No Data Found),
-  // but allow searching or clicking "Show Sample Guests" / "Add Guest" / "Upload CSV".
+  // Custom standalone guests (manually added, 0 revenue until booked)
   const [customGuests, setCustomGuests] = useState([]);
+
+  // Per-guest aggregated active stays & lifetime spend across non-cancelled bookings (0 API calls)
+  const guestRollupMap = useMemo(() => {
+    const map = new Map();
+    const getGuestKey = (r) => {
+      const ph = String(r.guestPhone || r.guest_phone || '').replace(/\D/g, '');
+      if (ph.length >= 8) return `ph:${ph.slice(-10)}`;
+      const em = String(r.guestEmail || r.guest_email || '').trim().toLowerCase();
+      if (em && em !== 'n/a') return `em:${em}`;
+      return `nm:${String(r.guest || 'guest').trim().toLowerCase()}`;
+    };
+
+    (reservations || []).forEach(r => {
+      if (!isActiveRevenueReservation(r)) return;
+      const key = getGuestKey(r);
+      const curr = map.get(key) || { stays: 0, totalSpend: 0 };
+      curr.stays += 1;
+      curr.totalSpend += Number(r.amount || r.total || 0);
+      map.set(key, curr);
+    });
+    return { map, getGuestKey };
+  }, [reservations]);
 
   const guestsList = useMemo(() => {
     const resGuests = (reservations || []).map((r, i) => {
       const countsTowardRev = isActiveRevenueReservation(r);
+      const isCancelled = isCancelledReservation(r);
+      const rawSt = String(r.status || 'CONFIRMED').trim().toUpperCase();
+      const displayStatus = (rawSt === 'CHECKED_IN' || rawSt === 'CHECKEDIN' || rawSt === 'OCCUPIED')
+        ? 'IN-HOUSE'
+        : rawSt;
+      const bookingAmount = Number(r.amount || r.total || 0);
+      const rollup = guestRollupMap.map.get(guestRollupMap.getGuestKey(r)) || { stays: 0, totalSpend: 0 };
+
       return {
         id: r.id || `GST-${i + 1}`,
         isReservation: true,
+        isCancelled,
+        countsTowardRev,
         name: r.guest || 'Guest',
         email: r.guestEmail || r.guest_email || '',
         phone: r.guestPhone || r.guest_phone || '',
@@ -88,17 +119,19 @@ export default function GuestsView() {
         roomNumber: r.room_number || '',
         checkIn: r.checkIn || r.check_in || '',
         checkOut: r.checkOut || r.check_out || '',
-        loyalty: r.vipTier || r.vip_tier || 'Silver',
+        loyalty: r.vipTier || r.vip_tier || 'Regular',
         kyc: r.idNumber || r.guest_id_number ? `${r.idType || 'ID'} Verified` : 'Pending KYC',
-        stays: countsTowardRev ? 1 : 0,
-        status: r.status === 'CHECKED_IN' ? 'IN-HOUSE' : r.status,
-        rawStatus: r.status,
-        lifetimeSpend: countsTowardRev ? (Number(r.amount) || 0) : 0,
+        stays: countsTowardRev ? rollup.stays : 0,
+        status: displayStatus,
+        rawStatus: rawSt,
+        rawBookingAmount: bookingAmount,
+        bookingRevenue: countsTowardRev ? bookingAmount : 0,
+        lifetimeSpend: countsTowardRev ? rollup.totalSpend : 0,
         rawRes: r
       };
     });
     return [...customGuests, ...resGuests];
-  }, [reservations, customGuests]);
+  }, [reservations, customGuests, guestRollupMap]);
 
   // Modals state
   const [isAddGuestModalOpen, setIsAddGuestModalOpen] = useState(false);
@@ -208,31 +241,49 @@ export default function GuestsView() {
     kyc: 'Aadhaar Verified'
   });
 
-  // Calculate live KPI stats
-  const totalGuests = guestsList.length;
-  const inHouseCount = guestsList.filter(g => g.status === 'IN-HOUSE').length;
-  const platinumCount = guestsList.filter(g => g.loyalty === 'Platinum').length;
-  const totalRevenue = guestsList.reduce((acc, g) => acc + (g.lifetimeSpend || 0), 0);
+  // Calculate live KPI stats (strictly booked stays only — cancelled/no-show excluded from revenue & active guest count)
+  const activeGuestsList = useMemo(() => guestsList.filter(g => !g.isCancelled), [guestsList]);
+  const cancelledGuestsList = useMemo(() => guestsList.filter(g => g.isCancelled), [guestsList]);
+  const totalGuests = activeGuestsList.length;
+  const inHouseCount = activeGuestsList.filter(g => g.status === 'IN-HOUSE').length;
+  const platinumCount = activeGuestsList.filter(g => String(g.loyalty || '').toLowerCase().includes('platinum')).length;
+  const totalRevenue = activeGuestsList.reduce((acc, g) => acc + (Number(g.bookingRevenue) || 0), 0);
+  const cancelledAmountExcluded = cancelledGuestsList.reduce((acc, g) => acc + (Number(g.rawBookingAmount) || 0), 0);
 
-  // Search filtering
+  // Search & Status Tab filtering (instant client-side, 0 API calls)
   const filteredGuests = useMemo(() => {
-    if (!hasSearched || !searchQuery.trim()) {
-      return guestsList;
-    }
+    const byTab = guestsList.filter(g => {
+      if (statusTab === 'ACTIVE') return !g.isCancelled;
+      if (statusTab === 'IN-HOUSE') return g.status === 'IN-HOUSE';
+      if (statusTab === 'CONFIRMED') return !g.isCancelled && ['CONFIRMED', 'RESERVED', 'PENDING'].includes(g.rawStatus);
+      if (statusTab === 'CHECKED_OUT') return isCheckedOutStatus(g.rawStatus);
+      if (statusTab === 'CANCELLED') return g.isCancelled;
+      return true;
+    });
+
     const q = searchQuery.toLowerCase().trim();
-    return guestsList.filter(g => {
-      if (searchBy === 'Email') return g.email?.toLowerCase().includes(q);
-      if (searchBy === 'Phone') return g.phone?.includes(q);
-      if (searchBy === 'Name') return g.name?.toLowerCase().includes(q);
-      if (searchBy === 'Company') return g.company?.toLowerCase().includes(q);
+    if (!q) return byTab;
+
+    return byTab.filter(g => {
+      if (searchBy === 'Email') return String(g.email || '').toLowerCase().includes(q);
+      if (searchBy === 'Phone') return String(g.phone || '').toLowerCase().includes(q);
+      if (searchBy === 'Name') return String(g.name || '').toLowerCase().includes(q);
+      if (searchBy === 'Company') return String(g.company || '').toLowerCase().includes(q);
       return (
-        g.name?.toLowerCase().includes(q) ||
-        g.email?.toLowerCase().includes(q) ||
-        g.phone?.includes(q) ||
-        g.company?.toLowerCase().includes(q)
+        String(g.id || '').toLowerCase().includes(q) ||
+        String(g.name || '').toLowerCase().includes(q) ||
+        String(g.email || '').toLowerCase().includes(q) ||
+        String(g.phone || '').toLowerCase().includes(q) ||
+        String(g.company || '').toLowerCase().includes(q) ||
+        String(g.room || '').toLowerCase().includes(q)
       );
     });
-  }, [guestsList, searchQuery, searchBy, hasSearched]);
+  }, [guestsList, searchQuery, searchBy, statusTab]);
+
+  const filteredRevenue = useMemo(
+    () => filteredGuests.reduce((acc, g) => acc + (Number(g.bookingRevenue) || 0), 0),
+    [filteredGuests]
+  );
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -245,19 +296,14 @@ export default function GuestsView() {
 
   const handleSearch = (e) => {
     if (e) e.preventDefault();
-    setHasSearched(true);
-    if (!searchQuery.trim()) {
-      // If searched with empty, show notification
-      showNotification('Please enter a search keyword or load sample guest profiles.');
-    } else {
-      showNotification(`Searching for ${searchQuery} in ${searchBy}...`);
-    }
+    setCurrentPage(1);
   };
 
   const handleReset = () => {
     setSearchQuery('');
-    setSearchBy('Email');
-    setHasSearched(false);
+    setSearchBy('All');
+    setStatusTab('ACTIVE');
+    setCurrentPage(1);
     showNotification('Search filters reset');
   };
 
@@ -279,10 +325,15 @@ export default function GuestsView() {
       email: newGuest.email.trim() || 'guest@example.com',
       phone: newGuest.phone.trim() || '+91 90000 00000',
       room: newGuest.room.trim() || 'Unassigned',
-      status: 'CONFIRMED',
+      status: 'PROFILE ONLY',
+      rawStatus: 'PROFILE',
+      isCancelled: false,
+      countsTowardRev: true,
       loyalty: newGuest.loyalty,
-      stays: 1,
-      lifetimeSpend: 2500,
+      stays: 0,
+      rawBookingAmount: 0,
+      bookingRevenue: 0,
+      lifetimeSpend: 0,
       kyc: newGuest.kyc
     };
 
@@ -371,11 +422,16 @@ export default function GuestsView() {
           </div>
           <div>
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-              TOTAL GUESTS
+              ACTIVE GUEST BOOKINGS
             </span>
             <span className="text-2xl font-black text-slate-900 leading-tight">
               {totalGuests}
             </span>
+            {cancelledGuestsList.length > 0 && (
+              <span className="text-[10.5px] font-semibold text-slate-400 block mt-0.5">
+                {cancelledGuestsList.length} cancelled excluded
+              </span>
+            )}
           </div>
         </div>
 
@@ -414,12 +470,17 @@ export default function GuestsView() {
           <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
             <TrendingUp className="w-6 h-6" />
           </div>
-          <div>
+          <div className="min-w-0">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-              TOTAL REVENUE
+              BOOKED REVENUE
             </span>
-            <span className="text-2xl font-black text-slate-900 leading-tight">
-              ₹{totalRevenue.toLocaleString()}
+            <span className="text-2xl font-black text-slate-900 leading-tight font-mono block">
+              ₹{totalRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+            <span className="text-[10.5px] font-semibold text-emerald-700 block mt-0.5 truncate">
+              {cancelledGuestsList.length > 0
+                ? `Excl. ${cancelledGuestsList.length} cancelled (₹${cancelledAmountExcluded.toLocaleString('en-IN', { maximumFractionDigits: 0 })})`
+                : 'Confirmed, In-House & Checked-Out only'}
             </span>
           </div>
         </div>
@@ -446,12 +507,16 @@ export default function GuestsView() {
           <div className="relative w-full sm:w-36">
             <select
               value={searchBy}
-              onChange={(e) => setSearchBy(e.target.value)}
+              onChange={(e) => {
+                setSearchBy(e.target.value);
+                setCurrentPage(1);
+              }}
               className="w-full appearance-none bg-white border border-slate-300 rounded-lg px-3 py-2 pr-8 font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500 shadow-2xs"
             >
-              <option value="Email">Email</option>
-              <option value="Phone">Phone</option>
+              <option value="All">All Fields</option>
               <option value="Name">Name</option>
+              <option value="Phone">Phone</option>
+              <option value="Email">Email</option>
               <option value="Company">Company</option>
             </select>
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
@@ -464,15 +529,21 @@ export default function GuestsView() {
               {searchBy === 'Phone' && <Phone className="w-4 h-4" />}
               {searchBy === 'Name' && <User className="w-4 h-4" />}
               {searchBy === 'Company' && <Building2 className="w-4 h-4" />}
+              {searchBy === 'All' && <Search className="w-4 h-4" />}
             </div>
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
               placeholder={
                 searchBy === 'Email' ? 'Enter email address' :
                 searchBy === 'Phone' ? 'Enter phone number' :
-                searchBy === 'Name' ? 'Enter guest name' : 'Enter company name'
+                searchBy === 'Name' ? 'Enter guest name' :
+                searchBy === 'Company' ? 'Enter company name' :
+                'Search name, phone, email, booking ID, room #...'
               }
               className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-sky-500 shadow-2xs"
             />
@@ -487,6 +558,46 @@ export default function GuestsView() {
             <span>Search</span>
           </button>
         </form>
+
+        {/* Status Filter Pills + Active View Revenue Summary */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+            {[
+              { id: 'ACTIVE', label: `Active Booked (${activeGuestsList.length})` },
+              { id: 'IN-HOUSE', label: `In-House (${inHouseCount})` },
+              { id: 'CONFIRMED', label: `Confirmed (${activeGuestsList.filter(g => ['CONFIRMED', 'RESERVED', 'PENDING'].includes(g.rawStatus)).length})` },
+              { id: 'CHECKED_OUT', label: `Checked Out (${activeGuestsList.filter(g => isCheckedOutStatus(g.rawStatus)).length})` },
+              { id: 'CANCELLED', label: `Cancelled (${cancelledGuestsList.length})` },
+              { id: 'ALL', label: `All (${guestsList.length})` }
+            ].map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setStatusTab(tab.id);
+                  setCurrentPage(1);
+                }}
+                className={`px-3 py-1 rounded-lg transition cursor-pointer ${
+                  statusTab === tab.id
+                    ? tab.id === 'CANCELLED'
+                      ? 'bg-rose-600 text-white shadow-2xs'
+                      : 'bg-[#0e4860] text-white shadow-2xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {(statusTab !== 'ACTIVE' || searchQuery.trim()) && (
+            <div className="text-xs font-bold text-slate-600">
+              Filtered Booked Revenue:{' '}
+              <span className="font-mono text-emerald-700 font-black">
+                ₹{filteredRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+          )}
+        </div>
 
 
       </div>
@@ -591,10 +702,14 @@ export default function GuestsView() {
 
                     <td className="py-3.5 px-3">
                       <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                        g.status === 'IN-HOUSE' 
-                          ? 'bg-emerald-100 text-emerald-800' 
+                        g.isCancelled
+                          ? 'bg-rose-100 text-rose-700'
+                          : g.status === 'IN-HOUSE'
+                          ? 'bg-emerald-100 text-emerald-800'
                           : g.status === 'CHECKOUT DUE'
                           ? 'bg-amber-100 text-amber-800'
+                          : isCheckedOutStatus(g.rawStatus)
+                          ? 'bg-slate-200 text-slate-700'
                           : 'bg-sky-100 text-sky-800'
                       }`}>
                         {g.status}
@@ -603,9 +718,9 @@ export default function GuestsView() {
 
                     <td className="py-3.5 px-3">
                       <span className={`inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-lg text-xs font-bold ${
-                        g.loyalty === 'Platinum' 
-                          ? 'bg-purple-50 text-purple-700 border border-purple-200' 
-                          : g.loyalty === 'Gold'
+                        String(g.loyalty || '').toLowerCase().includes('platinum')
+                          ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                          : String(g.loyalty || '').toLowerCase().includes('gold')
                           ? 'bg-amber-50 text-amber-700 border border-amber-200'
                           : 'bg-slate-100 text-slate-700'
                       }`}>
@@ -618,8 +733,28 @@ export default function GuestsView() {
                       {g.stays}
                     </td>
 
-                    <td className="py-3.5 px-3 font-black text-slate-900">
-                      ₹{g.lifetimeSpend.toLocaleString()}
+                    <td className="py-3.5 px-3 font-mono">
+                      {g.isCancelled ? (
+                        <div>
+                          <span className="font-bold text-slate-400">₹0.00</span>
+                          {g.rawBookingAmount > 0 && (
+                            <span className="block text-[10px] text-rose-500 line-through">
+                              ₹{g.rawBookingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div>
+                          <span className="font-black text-slate-900">
+                            ₹{Number(g.bookingRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                          {g.stays > 1 && g.lifetimeSpend > g.bookingRevenue && (
+                            <span className="block text-[10px] font-semibold text-emerald-700">
+                              Lifetime ({g.stays}): ₹{Number(g.lifetimeSpend || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     <td className="py-3.5 px-3 text-right">
@@ -1175,8 +1310,14 @@ export default function GuestsView() {
 
                   <div className="flex flex-wrap justify-between items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
                     <div>
-                      <span className="font-bold text-emerald-950 block">Booked Spend: ₹{Number(selectedGuestProfile.lifetimeSpend || 0).toLocaleString('en-IN')}</span>
-                      <span className="text-[11px] text-emerald-700">Status: {selectedGuestProfile.status}</span>
+                      <span className="font-bold text-emerald-950 block font-mono">
+                        {selectedGuestProfile.isCancelled
+                          ? 'Booking Revenue: ₹0.00 (Cancelled)'
+                          : `Booking Amount: ₹${Number(selectedGuestProfile.bookingRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      </span>
+                      <span className="text-[11px] text-emerald-700 font-semibold block">
+                        Guest Lifetime Booked Revenue: ₹{Number(selectedGuestProfile.lifetimeSpend || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • {selectedGuestProfile.stays || 0} Active Stay{selectedGuestProfile.stays === 1 ? '' : 's'} • Status: {selectedGuestProfile.status}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2">
                       {selectedGuestProfile.isReservation && isCheckedOutStatus(selectedGuestProfile.rawStatus) && revertCheckoutReservation && (

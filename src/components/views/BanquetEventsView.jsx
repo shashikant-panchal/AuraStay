@@ -428,9 +428,10 @@ export default function BanquetEventsView() {
     }
   };
 
-  // Metrics
-  const totalRevenue = bookings.reduce((sum, b) => sum + (b.totalAmount || 0), 0);
-  const totalCollected = bookings.reduce((sum, b) => sum + (b.paidAmount || 0), 0);
+  // Metrics (strictly non-cancelled banquet bookings)
+  const activeBanquetBookings = bookings.filter(b => !['CANCELLED', 'CANCELED', 'NO_SHOW'].includes(String(b.status || '').toUpperCase()));
+  const totalRevenue = activeBanquetBookings.reduce((sum, b) => sum + (b.totalAmount || 0), 0);
+  const totalCollected = activeBanquetBookings.reduce((sum, b) => sum + (b.paidAmount || 0), 0);
   const totalDue = totalRevenue - totalCollected;
 
   const filteredBookings = useMemo(() => {
