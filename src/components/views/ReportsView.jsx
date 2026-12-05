@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import DetailedReportView from '../reports/DetailedReportView';
 import { isActiveRevenueReservation } from '../../utils/bookingHelpers';
+import { getLocalTodayStr, resolveRoomTodayState } from '../../utils/roomState';
 
 const REPORTS_CATALOG = [
   {
@@ -319,10 +320,12 @@ export default function ReportsView() {
 
   // Dynamically compute live metrics for each report in the catalog
   const dynamicReportsCatalog = useMemo(() => {
+    const todayStr = getLocalTodayStr();
     const totalRooms = rooms.length;
-    const occupiedCount = rooms.filter(r => r.status === 'OCCUPIED').length;
-    const vacantCount = rooms.filter(r => r.status === 'VACANT_READY' || r.status === 'VACANT').length;
-    const oooCount = rooms.filter(r => r.status === 'MAINTENANCE' || r.status === 'BLOCKED').length;
+    const resolvedRooms = rooms.map(r => resolveRoomTodayState(r, reservations, todayStr));
+    const occupiedCount = resolvedRooms.filter(st => st.isOccupied).length;
+    const vacantCount = resolvedRooms.filter(st => st.isVacant).length;
+    const oooCount = resolvedRooms.filter(st => st.isMaintenance).length;
     const activeReservations = reservations.filter(isActiveRevenueReservation);
     const totalRevenue = activeReservations.reduce((s, r) => s + (Number(r.amount) || Number(r.price) || 0), 0);
     const getPaidVal = (r) => r.payment === 'PAID' ? (Number(r.paid) || Number(r.amount) || 0) : (Number(r.paid) || 0);

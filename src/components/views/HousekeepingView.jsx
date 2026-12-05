@@ -28,10 +28,12 @@ import {
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { cachedQuery, invalidateCache } from '../../lib/queryCache';
 import { compareRoomsByCategoryAndNumber } from '../../utils/roomSort';
+import { getLocalTodayStr, resolveRoomTodayState } from '../../utils/roomState';
 
 export default function HousekeepingView() {
   const { 
     rooms: contextRooms = [], 
+    reservations = [],
     updateRoomStatus, 
     showNotification,
     navigateTo,
@@ -193,23 +195,37 @@ export default function HousekeepingView() {
     return () => { isMounted = false; };
   }, [currentHotel]);
 
+  const todayStr = getLocalTodayStr();
+  const roomStateMap = useMemo(() => {
+    const m = new Map();
+    contextRooms.forEach(r => m.set(r.roomNumber || r.room_number || r.id, resolveRoomTodayState(r, reservations, todayStr)));
+    return m;
+  }, [contextRooms, reservations, todayStr]);
+
   // Compute status counts for metrics
-  const cleanCount = contextRooms.filter(r => r.status === 'VACANT_READY' || r.status === 'AVAILABLE' || r.housekeeping === 'CLEAN').length;
-  const dirtyCount = contextRooms.filter(r => r.status === 'DIRTY' || r.housekeeping === 'DIRTY').length;
-  const occupiedCount = contextRooms.filter(r => r.status === 'OCCUPIED').length;
-  const maintenanceCount = contextRooms.filter(r => r.status === 'MAINTENANCE' || r.status === 'BLOCKED').length;
+  const cleanCount = contextRooms.filter(r => {
+    const st = roomStateMap.get(r.roomNumber || r.room_number || r.id);
+    return (st?.isVacant) || r.housekeeping === 'CLEAN';
+  }).length;
+  const dirtyCount = contextRooms.filter(r => {
+    const st = roomStateMap.get(r.roomNumber || r.room_number || r.id);
+    return (st?.isDirty) || r.housekeeping === 'DIRTY';
+  }).length;
+  const occupiedCount = contextRooms.filter(r => roomStateMap.get(r.roomNumber || r.room_number || r.id)?.isOccupied).length;
+  const maintenanceCount = contextRooms.filter(r => roomStateMap.get(r.roomNumber || r.room_number || r.id)?.isMaintenance).length;
 
   // Filtered rooms
   const filteredRooms = useMemo(() => {
     return contextRooms.filter(r => {
       const matchSearch = String(r.roomNumber || r.number || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
                           String(r.roomType || r.type || '').toLowerCase().includes(searchQuery.toLowerCase());
+      const resolved = roomStateMap.get(r.roomNumber || r.room_number || r.id);
       
       const matchStatus = statusFilter === 'ALL' || 
-        (statusFilter === 'CLEAN' && (r.status === 'VACANT_READY' || r.housekeeping === 'CLEAN')) ||
-        (statusFilter === 'DIRTY' && (r.status === 'DIRTY' || r.housekeeping === 'DIRTY')) ||
-        (statusFilter === 'OCCUPIED' && r.status === 'OCCUPIED') ||
-        (statusFilter === 'MAINTENANCE' && r.status === 'MAINTENANCE');
+        (statusFilter === 'CLEAN' && (resolved?.isVacant || r.housekeeping === 'CLEAN')) ||
+        (statusFilter === 'DIRTY' && (resolved?.isDirty || r.housekeeping === 'DIRTY')) ||
+        (statusFilter === 'OCCUPIED' && resolved?.isOccupied) ||
+        (statusFilter === 'MAINTENANCE' && resolved?.isMaintenance);
 
       const matchFloor = selectedFloor === 'ALL' || String(r.floor) === String(selectedFloor);
 

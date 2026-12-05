@@ -364,7 +364,7 @@ export function DashboardProvider({ children }) {
             .order('room_number'),
           supabase
             .from('reservations')
-            .select('id, hotel_id, guest, guest_email, guest_phone, guest_country, guest_id_type, guest_id_number, guest_id_city, vip_tier, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, source, amount, paid, advance_paid, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, notes, special_requests, driver_name, driver_phone, has_id_photo')
+            .select('id, hotel_id, cm_booking_id, room_index, total_rooms, guest, guest_email, guest_phone, guest_country, guest_id_type, guest_id_number, guest_id_city, vip_tier, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, source, amount, paid, advance_paid, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, notes, special_requests, driver_name, driver_phone, has_id_photo')
             .eq('hotel_id', hotelId)
             .order('created_at', { ascending: false })
             .range(0, RESERVATION_PAGE_SIZE - 1),
@@ -502,6 +502,12 @@ export function DashboardProvider({ children }) {
           return {
             id: r.id,
             hotelId: r.hotel_id || hotelId,
+            cmBookingId: r.cm_booking_id || r.id,
+            cm_booking_id: r.cm_booking_id || r.id,
+            roomIndex: Number(r.room_index) || 1,
+            room_index: Number(r.room_index) || 1,
+            totalRooms: Number(r.total_rooms) || 1,
+            total_rooms: Number(r.total_rooms) || 1,
             guest: r.guest,
             guestEmail: r.guest_email || '',
             guest_email: r.guest_email || '',
@@ -715,7 +721,7 @@ export function DashboardProvider({ children }) {
       const to = from + RESERVATION_PAGE_SIZE - 1;
       const { data, error } = await supabase
         .from('reservations')
-        .select('id, hotel_id, guest, guest_email, guest_phone, guest_country, guest_id_type, guest_id_number, guest_id_city, vip_tier, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, source, amount, paid, advance_paid, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, notes, special_requests, driver_name, driver_phone, has_id_photo')
+        .select('id, hotel_id, cm_booking_id, room_index, total_rooms, guest, guest_email, guest_phone, guest_country, guest_id_type, guest_id_number, guest_id_city, vip_tier, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, source, amount, paid, advance_paid, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, notes, special_requests, driver_name, driver_phone, has_id_photo')
         .eq('hotel_id', hotelId)
         .order('created_at', { ascending: false })
         .range(from, to);
@@ -726,6 +732,12 @@ export function DashboardProvider({ children }) {
           return {
             id: r.id,
             hotelId: r.hotel_id || hotelId,
+            cmBookingId: r.cm_booking_id || r.id,
+            cm_booking_id: r.cm_booking_id || r.id,
+            roomIndex: Number(r.room_index) || 1,
+            room_index: Number(r.room_index) || 1,
+            totalRooms: Number(r.total_rooms) || 1,
+            total_rooms: Number(r.total_rooms) || 1,
             guest: r.guest,
             guestEmail: r.guest_email || '',
             guest_email: r.guest_email || '',
@@ -3835,6 +3847,94 @@ export function DashboardProvider({ children }) {
     });
   };
 
+  const updateGroupReservationStatus = async (bookingId, cmBookingId, newStatus = 'CHECKED_IN') => {
+    const targetStatus = String(newStatus || 'CHECKED_IN').toUpperCase();
+    if (!bookingId && !cmBookingId) return { success: false };
+
+    const updatedIdSet = new Set();
+    const updatedRoomNums = new Set();
+    const matchKey = cmBookingId || bookingId;
+
+    if (isSupabaseConfigured && currentHotel?.id) {
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('admin_group_reservation_status', {
+        p_hotel_id: currentHotel.id,
+        p_booking_id: bookingId || cmBookingId,
+        p_cm_booking_id: cmBookingId || null,
+        p_new_status: targetStatus
+      });
+
+      if (rpcErr) {
+        showNotification?.(`Group action failed: ${rpcErr.message}`, 'error');
+        return { success: false, error: rpcErr.message };
+      }
+
+      (rpcRes?.updatedIds || []).forEach(id => updatedIdSet.add(String(id)));
+      (rpcRes?.updatedRooms || []).forEach(rm => updatedRoomNums.add(String(rm)));
+      invalidateCache(`pms:dashboard:${currentHotel.id}`);
+    } else {
+      reservations.forEach(r => {
+        if ((r.cmBookingId || r.id) === matchKey) {
+          updatedIdSet.add(String(r.id));
+          if (r.room_number) updatedRoomNums.add(String(r.room_number));
+        }
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    setReservations(prev => prev.map(r => {
+      if (!updatedIdSet.has(String(r.id))) return r;
+      return {
+        ...r,
+        status: targetStatus,
+        ...(targetStatus === 'CHECKED_IN' && !r.actualCheckInTime ? { actualCheckInTime: nowIso, actual_check_in_time: nowIso } : {}),
+        ...(targetStatus === 'CHECKED_OUT' ? { actualCheckOutTime: nowIso, actual_check_out_time: nowIso } : {})
+      };
+    }));
+
+    setRooms(prev => prev.map(rm => {
+      const cleanNum = String(rm.roomNumber || rm.room_number || '').replace(/\D/g, '');
+      if (!updatedRoomNums.has(cleanNum) && !updatedRoomNums.has(String(rm.roomNumber || rm.room_number))) {
+        return rm;
+      }
+      if (targetStatus === 'CHECKED_IN') {
+        const matchedRes = reservations.find(
+          r => updatedIdSet.has(String(r.id)) &&
+          String(r.room_number || '').replace(/\D/g, '') === cleanNum
+        );
+        return {
+          ...rm,
+          status: 'OCCUPIED',
+          guest: matchedRes?.guest || rm.guest,
+          bookingId: matchedRes?.id || rm.bookingId,
+          booking_id: matchedRes?.id || rm.booking_id
+        };
+      }
+      if (targetStatus === 'CHECKED_OUT') {
+        return { ...rm, status: 'DIRTY', guest: null, bookingId: null, booking_id: null, checkOut: null, check_out: null };
+      }
+      if (targetStatus === 'CANCELLED') {
+        return { ...rm, status: 'VACANT_READY', guest: null, bookingId: null, booking_id: null, checkOut: null, check_out: null };
+      }
+      return rm;
+    }));
+
+    const roomListText = Array.from(updatedRoomNums).join(', ');
+    showNotification?.(
+      targetStatus === 'CHECKED_IN'
+        ? `Checked in all ${updatedIdSet.size} room(s)${roomListText ? ` (Rooms ${roomListText})` : ''}.`
+        : targetStatus === 'CHECKED_OUT'
+        ? `Checked out all ${updatedIdSet.size} room(s)${roomListText ? ` (Rooms ${roomListText})` : ''}.`
+        : `Updated ${updatedIdSet.size} room(s) to ${targetStatus}.`
+    );
+
+    return {
+      success: true,
+      updatedCount: updatedIdSet.size,
+      updatedIds: Array.from(updatedIdSet),
+      updatedRooms: Array.from(updatedRoomNums)
+    };
+  };
+
   return (
     <DashboardContext.Provider value={{
       data,
@@ -3901,6 +4001,7 @@ export function DashboardProvider({ children }) {
       updateReservationPayment,
       checkInReservation,
       checkOutReservation,
+      updateGroupReservationStatus,
       collectReservationPayment,
       handleReviewAction,
       updateMonthlyBudget,

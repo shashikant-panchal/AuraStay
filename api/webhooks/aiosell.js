@@ -146,149 +146,189 @@ export default async function handler(req, res) {
   }
 
   const action = String(payload.action).toLowerCase();
-  const bookingId = payload.bookingId || payload.cmBookingId || `OTA-${Date.now()}`;
-  const channel = payload.channel || 'OTA';
+  const bookingId = String(payload.bookingId || payload.cmBookingId || payload.cmbookingId || `OTA-${Date.now()}`).trim();
+  const cmBookingId = String(payload.cmBookingId || payload.cmbookingId || bookingId).trim();
+  const channel = String(payload.channel || 'OTA').trim();
+  const hotelCode = String(payload.hotelCode || '').trim();
+
+  const resolveHotel = async () => {
+    if (!supabase) return payload.hotelId || payload.hotel_id || 'shivanandi-vista';
+    const { data: existing } = await supabase
+      .from('reservations')
+      .select('hotel_id')
+      .or(`id.eq.${bookingId},cm_booking_id.eq.${cmBookingId}`)
+      .limit(1)
+      .maybeSingle();
+    if (existing?.hotel_id) return existing.hotel_id;
+
+    if (payload.hotelId || payload.hotel_id) return payload.hotelId || payload.hotel_id;
+    const { data: hotels } = await supabase
+      .from('hotels')
+      .select('id, status, aiosell_hotel_code')
+      .order('created_at', { ascending: false });
+    if (Array.isArray(hotels) && hotels.length > 0) {
+      const codeNorm = hotelCode.toLowerCase();
+      const byCode = codeNorm
+        ? hotels.find(h => String(h.aiosell_hotel_code || '').trim().toLowerCase() === codeNorm)
+        : null;
+      const active = hotels.find(h => h.status === 'ACTIVE') || hotels[0];
+      return byCode?.id || active?.id || 'shivanandi-vista';
+    }
+    return 'shivanandi-vista';
+  };
 
   try {
+    const hotelId = await resolveHotel();
+
     if (action === 'cancel') {
-      let assignedRoom = null;
-      if (supabase && bookingId) {
-        const { data: existingRes } = await supabase
-          .from('reservations')
-          .select('id, hotel_id, room, room_number')
-          .eq('id', bookingId)
-          .maybeSingle();
+      const { data: cancelRes, error: cancelErr } = await supabase.rpc('aiosell_cancel_booking', {
+        p_hotel_id: hotelId,
+        p_booking_id: bookingId,
+        p_cm_booking_id: cmBookingId,
+        p_channel: channel,
+        p_target_status: 'CANCELLED'
+      });
 
-        assignedRoom = existingRes?.room_number || existingRes?.room?.match(/\b(\d+)\b/)?.[1] || null;
+      if (cancelErr) throw new Error(cancelErr.message);
 
-        await supabase
-          .from('reservations')
-          .update({ status: 'CANCELLED', notes: `Cancelled via Aiosell webhook (${channel})` })
-          .eq('id', bookingId);
-
-        if (assignedRoom) {
-          let unlockQ = supabase
-            .from('rooms')
-            .update({ status: 'VACANT_READY', guest: null, booking_id: null, check_out: null })
-            .eq('room_number', assignedRoom);
-          if (existingRes?.hotel_id) unlockQ = unlockQ.eq('hotel_id', existingRes.hotel_id);
-          await unlockQ;
-        } else {
-          await supabase
-            .from('rooms')
-            .update({ status: 'VACANT_READY', guest: null, booking_id: null, check_out: null })
-            .eq('booking_id', bookingId);
-        }
-        await broadcastSync({ action: 'cancel', bookingId, unlockedRoom: assignedRoom });
-      }
+      const unlockedRooms = Array.isArray(cancelRes?.unlockedRooms) ? cancelRes.unlockedRooms : [];
+      await broadcastSync({
+        action: 'cancel',
+        hotelId,
+        bookingId,
+        unlockedRoom: unlockedRooms[0] || null,
+        unlockedRooms
+      });
 
       return res.status(200).json({
         success: true,
         message: 'Reservation Cancelled Successfully',
-        unlockedRoom: assignedRoom
+        unlockedRoom: unlockedRooms[0] || null,
+        unlockedRooms
       });
     }
 
     if (action === 'book' || action === 'modify') {
       const guest = payload.guest || {};
-      const guestName =
+      const primaryGuestName =
         [guest.firstName, guest.lastName].filter(Boolean).join(' ').trim() ||
         payload.rooms?.[0]?.guestName ||
         `Guest (${channel})`;
 
-      const firstRoom = payload.rooms?.[0] || {};
-      const checkIn = payload.checkin;
-      const checkOut = payload.checkout;
+      const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+      const todayStr = istNow.toISOString().split('T')[0];
+      const tomorrowStr = new Date(istNow.getTime() + 86400000).toISOString().split('T')[0];
+      const checkIn = String(payload.checkin || payload.checkIn || todayStr).slice(0, 10);
+      const checkOut = String(payload.checkout || payload.checkOut || tomorrowStr).slice(0, 10);
+      const nights = Math.max(1, Math.round((new Date(checkOut) - new Date(checkIn)) / 86400000) || 1);
 
       const totalAmount = Number(payload.amount?.amountAfterTax) || Number(payload.amount?.amountBeforeTax) || 0;
+      const totalCommission = Number(payload.amount?.commission) || 0;
       const isPayAtHotel = Boolean(payload.pah);
-      const paid = isPayAtHotel ? 0 : totalAmount;
+      const totalPaid = isPayAtHotel ? 0 : totalAmount;
 
+      const rawRooms = Array.isArray(payload.rooms) && payload.rooms.length > 0 ? payload.rooms : [{}];
+      const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+      const normalizeCat = (c) => {
+        const s = String(c || '').toLowerCase();
+        if (s.includes('penthouse')) return 'Penthouse';
+        if (s.includes('suite')) return 'Executive Suite';
+        if (s.includes('exec')) return 'Executive Room';
+        if (s.includes('std') || s.includes('standard')) return 'Standard Room';
+        if (s.includes('delux') || s.includes('dlx')) return 'Deluxe Room';
+        return c ? String(c).trim() : 'Standard Room';
+      };
+
+      const expandedUnits = [];
+      rawRooms.forEach((rm) => {
+        const qty = Math.min(20, Math.max(1, Number(rm?.quantity ?? rm?.noOfRooms ?? rm?.numRooms ?? rm?.count ?? 1) || 1));
+        const unitGuest =
+          (typeof rm?.guestName === 'string' && rm.guestName.trim()) ||
+          [rm?.guest?.firstName, rm?.guest?.lastName].filter(Boolean).join(' ').trim() ||
+          primaryGuestName;
+        const unitPrice = Array.isArray(rm?.prices) && rm.prices.length > 0
+          ? rm.prices.reduce((s, p) => s + (Number(p?.netAmountWithTax) || ((Number(p?.sellRate ?? p?.price ?? 0) || 0) + (Number(p?.tax ?? 0) || 0))), 0)
+          : (Number(rm?.amountAfterTax ?? rm?.totalAmount ?? rm?.amount ?? 0) || 0);
+        for (let i = 0; i < qty; i++) {
+          expandedUnits.push({
+            room_index: expandedUnits.length + 1,
+            room_category: normalizeCat(rm?.roomCode || rm?.id || rm?.roomId || rm?.name || 'Standard Room'),
+            rate_plan: String(rm?.rateplanCode || rm?.rateplan?.id || rm?.rateplanId || rm?.ratePlan || payload.rateplanCode || 'EP - Room Only').trim(),
+            guest_name: unitGuest,
+            adults: Math.max(1, Number(rm?.occupancy?.adults ?? rm?.adults ?? payload.adults) || 2),
+            children: Math.max(0, Number(rm?.occupancy?.children ?? rm?.children ?? payload.children) || 0),
+            weight: unitPrice > 0 ? (qty > 1 ? unitPrice / qty : unitPrice) : 0
+          });
+        }
+      });
+
+      const wSum = expandedUnits.reduce((s, u) => s + u.weight, 0);
+      const splitVal = (tot) => {
+        const clean = round2(Math.max(0, Number(tot) || 0));
+        if (expandedUnits.length <= 1) return [clean];
+        const parts = expandedUnits.map(u => round2(clean * (wSum > 0 ? u.weight / wSum : 1 / expandedUnits.length)));
+        const rem = round2(clean - parts.reduce((s, v) => s + v, 0));
+        if (rem !== 0) parts[0] = round2(Math.max(0, parts[0] + rem));
+        return parts;
+      };
+
+      const amounts = splitVal(totalAmount);
+      const paids = splitVal(totalPaid);
+      const comms = splitVal(totalCommission);
       const specialRequests =
         typeof payload.specialRequests === 'string'
           ? payload.specialRequests
           : payload.specialRequests
           ? JSON.stringify(payload.specialRequests)
-          : null;
+          : '';
 
-      let allocatedRoomNumber = '';
-      let hotelId = payload.hotelId || payload.hotel_id || 'shivanandi';
+      const pRooms = expandedUnits.map((u, idx) => ({
+        room_index: u.room_index,
+        room_category: u.room_category,
+        rate_plan: u.rate_plan,
+        guest_name: u.guest_name,
+        adults: u.adults,
+        children: u.children,
+        amount: amounts[idx],
+        paid: paids[idx],
+        due: round2(Math.max(0, amounts[idx] - paids[idx])),
+        commission: comms[idx]
+      }));
 
-      if (supabase) {
-        const { data: hotels } = await supabase.from('hotels').select('id, status').order('created_at', { ascending: false });
-        if (hotels && hotels.length > 0 && !payload.hotelId) {
-          const active = hotels.find(h => h.status === 'ACTIVE') || hotels[0];
-          if (active?.id) hotelId = active.id;
-        }
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('aiosell_upsert_multiroom_booking', {
+        p_hotel_id: hotelId,
+        p_booking: {
+          booking_id: bookingId,
+          cm_booking_id: cmBookingId,
+          channel,
+          source: `${channel} (Aiosell Channel Manager)`,
+          action,
+          check_in: checkIn,
+          check_out: checkOut,
+          nights,
+          guest_email: guest.email || null,
+          guest_phone: guest.phone || null,
+          guest_country: guest.address?.country || 'India',
+          special_requests: specialRequests,
+          pah: isPayAtHotel,
+          payment_mode: isPayAtHotel ? 'Pay at Hotel' : 'OTA Prepaid',
+          payment_ref: cmBookingId,
+          raw_payload: payload
+        },
+        p_rooms: pRooms
+      });
 
-        const { data: vacantRooms } = await supabase
-          .from('rooms')
-          .select('id, hotel_id, room_number, type, status')
-          .eq('hotel_id', hotelId)
-          .eq('status', 'VACANT_READY')
-          .order('room_number', { ascending: true })
-          .limit(1);
+      if (rpcErr) throw new Error(rpcErr.message);
 
-        if (vacantRooms && vacantRooms.length > 0) {
-          allocatedRoomNumber = vacantRooms[0].room_number;
-          if (vacantRooms[0].hotel_id) hotelId = vacantRooms[0].hotel_id;
-          await supabase
-            .from('rooms')
-            .update({
-              status: 'RESERVED',
-              guest: guestName,
-              booking_id: bookingId,
-              check_out: checkOut,
-              is_ota_locked: true,
-              ota_channel: channel
-            })
-            .eq('hotel_id', hotelId)
-            .eq('room_number', allocatedRoomNumber);
-        }
-      }
-
-      const reservationRecord = {
-        id: bookingId,
-        hotel_id: hotelId,
-        guest: guestName,
-        guest_email: guest.email || null,
-        guest_phone: guest.phone || null,
-        source: `${channel} (Aiosell Channel Manager)`,
-        room: allocatedRoomNumber ? `Room ${allocatedRoomNumber}` : `Unassigned (${firstRoom.roomCode || 'Standard Room'})`,
-        room_number: allocatedRoomNumber || null,
-        check_in: checkIn,
-        check_out: checkOut,
-        room_type: firstRoom.roomCode || 'Standard Room',
-        adults: Number(firstRoom.occupancy?.adults) || 1,
-        children: Number(firstRoom.occupancy?.children) || 0,
-        amount: totalAmount,
-        paid: paid,
-        advance_paid: paid,
-        status: 'CONFIRMED',
-        payment: isPayAtHotel ? 'PENDING' : 'PAID',
-        notes: specialRequests
-      };
-
-      if (supabase && bookingId) {
-        const { error } = await supabase.from('reservations').upsert(reservationRecord);
-        if (error) {
-          await supabase.from('reservations').upsert({
-            id: bookingId,
-            hotel_id: hotelId,
-            guest: guestName,
-            guest_email: guest.email || null,
-            guest_phone: guest.phone || null,
-            room: reservationRecord.room,
-            check_in: checkIn,
-            check_out: checkOut,
-            source: reservationRecord.source,
-            amount: totalAmount,
-            status: 'CONFIRMED',
-            payment: isPayAtHotel ? 'PENDING' : 'PAID'
-          });
-        }
-        await broadcastSync({ action, bookingId, allocatedRoom: allocatedRoomNumber || null });
-      }
+      const allocatedRooms = (rpcRes?.allocatedRooms || []).map(r => r.roomNumber).filter(Boolean);
+      await broadcastSync({
+        action,
+        hotelId,
+        bookingId,
+        allocatedRoom: allocatedRooms[0] || null,
+        allocatedRooms,
+        totalRooms: pRooms.length
+      });
 
       const responseMessage =
         action === 'modify' ? 'Reservation Modified Successfully' : 'Reservation Updated Successfully';
@@ -296,7 +336,10 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         message: responseMessage,
-        allocatedRoom: allocatedRoomNumber || null
+        bookingId,
+        totalRooms: pRooms.length,
+        allocatedRoom: allocatedRooms[0] || null,
+        allocatedRooms
       });
     }
 

@@ -694,7 +694,8 @@ export default function FrontOfficeView() {
                     .sort(compareCategoryNames)
                     .map(typeName => {
                     const categoryRooms = rooms.filter(r => (r.type || 'Standard Room') === typeName);
-                    const occupiedCount = categoryRooms.filter(r => r.status === 'OCCUPIED').length;
+                    const todayStr = getLocalTodayStr();
+                    const occupiedCount = categoryRooms.filter(r => resolveRoomTodayState(r, reservations, todayStr).isOccupied).length;
                     const percent = categoryRooms.length > 0 ? Math.round((occupiedCount / categoryRooms.length) * 100) : 0;
                     return (
                       <div key={typeName} className="flex items-center text-xs">

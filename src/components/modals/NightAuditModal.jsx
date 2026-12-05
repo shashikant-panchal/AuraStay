@@ -14,6 +14,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
+import { getLocalTodayStr, resolveRoomTodayState } from '../../utils/roomState';
 
 export default function NightAuditModal({ isOpen, onClose }) {
   const { workingDate, executeNightAudit, rooms = [], reservations = [], showNotification } = useDashboard();
@@ -24,9 +25,10 @@ export default function NightAuditModal({ isOpen, onClose }) {
   if (!isOpen) return null;
 
   // Active rooms calculations
-  const occupiedRooms = rooms.filter(r => r.status === 'OCCUPIED' || r.status === 'Occupied');
-  const dirtyRooms = rooms.filter(r => r.status === 'DIRTY' || r.housekeeping === 'Dirty');
-  const blockedRooms = rooms.filter(r => r.status === 'MAINTENANCE' || r.status === 'Blocked');
+  const todayStr = workingDate || getLocalTodayStr();
+  const occupiedRooms = rooms.filter(r => resolveRoomTodayState(r, reservations, todayStr).isOccupied);
+  const dirtyRooms = rooms.filter(r => resolveRoomTodayState(r, reservations, todayStr).isDirty || r.housekeeping === 'Dirty');
+  const blockedRooms = rooms.filter(r => resolveRoomTodayState(r, reservations, todayStr).isMaintenance);
   
   // Potential No-Shows (arrivals pending)
   const pendingArrivals = reservations.filter(r => (r.status === 'CONFIRMED' || r.status === 'Confirmed') && r.check_in === workingDate);

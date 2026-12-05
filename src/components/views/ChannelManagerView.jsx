@@ -313,10 +313,12 @@ export default function ChannelManagerView() {
     for (const item of fetchedData.data.slice(0, 10)) {
       try {
         const parsed = parseAiosellWebhookPayload(item);
-        if ((parsed.action === 'book' || parsed.action === 'modify') && !existingIds.has(parsed.reservation.id)) {
-          existingIds.add(parsed.reservation.id);
+        const targetUnits = parsed.reservations || (parsed.reservation ? [parsed.reservation] : []);
+        const missingUnits = targetUnits.filter(u => !existingIds.has(u.id));
+        if ((parsed.action === 'book' || parsed.action === 'modify') && missingUnits.length > 0) {
+          targetUnits.forEach(u => existingIds.add(u.id));
           await dispatchWebhookToBackend(item, currentHotel?.id);
-          imported++;
+          imported += missingUnits.length;
         }
       } catch (e) {}
     }
@@ -512,14 +514,22 @@ export default function ChannelManagerView() {
         return;
       }
 
+      const totalBookingAmount = Array.isArray(parsed.reservations)
+        ? Math.round(parsed.reservations.reduce((s, r) => s + (Number(r.amount) || 0), 0) * 100) / 100
+        : parsed.reservation?.amount || 0;
+      const roomCount = parsed.reservations?.length || 1;
+      const roomListLabel = Array.isArray(result?.allocatedRooms) && result.allocatedRooms.length > 0
+        ? result.allocatedRooms.join(', ')
+        : result?.allocatedRoomNumber || '';
+
       const logEntry = {
         id: `wh-${Date.now()}`,
         time: new Date().toLocaleTimeString(),
         action: parsed.action,
         channel: samplePayload.channel || 'OTA',
         bookingId: parsed.action === 'cancel' ? parsed.bookingId : parsed.reservation.id,
-        guest: parsed.action === 'cancel' ? 'N/A' : parsed.reservation.guest,
-        amount: parsed.action === 'cancel' ? 'N/A' : `₹${parsed.reservation.amount}`,
+        guest: parsed.action === 'cancel' ? 'N/A' : `${parsed.reservation.guest}${roomCount > 1 ? ` (+${roomCount - 1} more)` : ''}`,
+        amount: parsed.action === 'cancel' ? 'N/A' : `₹${totalBookingAmount}`,
         pah: parsed.action === 'cancel' ? 'N/A' : (parsed.reservation.pah ? 'Pay At Hotel (PAH)' : 'Prepaid'),
         status: 'PROCESSED_SUCCESS'
       };
@@ -531,16 +541,15 @@ export default function ChannelManagerView() {
       }
 
       if (parsed.action === 'book') {
-        const allocatedRoomNumber = result?.allocatedRoomNumber;
-        if (allocatedRoomNumber) {
-          showNotification(`[BOOK LOCKED]: Reservation ${parsed.reservation.id} saved & Room ${allocatedRoomNumber} LOCKED across Admin + Guest Website.`);
+        if (roomListLabel) {
+          showNotification(`[BOOK LOCKED]: Reservation ${parsed.reservation.id} (${roomCount} ${roomCount === 1 ? 'room' : 'rooms'}) saved & Room(s) ${roomListLabel} LOCKED across Admin + Guest Website.`);
         } else {
           showNotification(`[BOOK]: Reservation ${parsed.reservation.id} saved from ${parsed.reservation.channel}.`);
         }
       } else if (parsed.action === 'modify') {
-        showNotification(`Webhook [MODIFY]: Reservation ${parsed.reservation.id} updated across all devices!`);
+        showNotification(`Webhook [MODIFY]: Reservation ${parsed.reservation.id} (${roomCount} ${roomCount === 1 ? 'room' : 'rooms'}) updated across all devices!`);
       } else if (parsed.action === 'cancel') {
-        showNotification(`Webhook [CANCEL]: Booking ${parsed.bookingId} cancelled and physical room UNLOCKED across all devices!`);
+        showNotification(`Webhook [CANCEL]: Booking ${parsed.bookingId} cancelled and physical room(s) UNLOCKED across all devices!`);
       }
     } catch (err) {
       showNotification(`Webhook processing error: ${err.message}`);

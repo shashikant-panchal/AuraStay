@@ -49,6 +49,7 @@ import {
   isCancelledReservation,
   buildDriverWhatsAppUrl
 } from '../../utils/bookingHelpers';
+import { getLocalTodayStr } from '../../utils/roomState';
 
 export default function ReservationManagementView({ isSubTab = false }) {
   const {
@@ -64,6 +65,7 @@ export default function ReservationManagementView({ isSubTab = false }) {
     revertCheckoutReservation,
     settleReservation,
     checkOutReservation,
+    updateGroupReservationStatus,
     requestCheckout,
     currentHotel,
     rooms = [],
@@ -151,6 +153,18 @@ export default function ReservationManagementView({ isSubTab = false }) {
       invoiceNumber: r.id ? `INV-${r.id}` : null
     };
   });
+  const todayStr = getLocalTodayStr();
+  const groupSiblingsMap = useMemo(() => {
+    const map = new Map();
+    reservations.forEach(r => {
+      const key = String(r.cmBookingId || r.cm_booking_id || r.id || '').trim();
+      if (!key) return;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(r);
+    });
+    return map;
+  }, [reservations]);
+
   const [searchKeyword, setSearchKeyword] = useState('');
   const [searchType, setSearchType] = useState('ALL');
   const [filterCategory, setFilterCategory] = useState('Recent');
@@ -598,6 +612,16 @@ export default function ReservationManagementView({ isSubTab = false }) {
             <tbody className="divide-y divide-slate-100">
               {paginatedReservations.map((res) => {
                 const isHighlight = res.highlight;
+                const groupKey = String(res.cmBookingId || res.cm_booking_id || res.id || '').trim();
+                const allGroupRows = groupSiblingsMap.get(groupKey) || [res];
+                const activeGroupRows = allGroupRows.filter(s => !isCancelledReservation(s));
+                const declaredRoomsCount = Math.max(activeGroupRows.length, Number(res.totalRooms || res.total_rooms) || 1);
+                const isMultiRoomGroup = declaredRoomsCount > 1;
+                const pendingGroupRows = activeGroupRows.filter(s => ['CONFIRMED', 'PENDING', 'RESERVED'].includes(String(s.status || '').toUpperCase()));
+                const checkedInGroupRows = activeGroupRows.filter(s => ['CHECKED_IN', 'CHECKEDIN', 'OCCUPIED'].includes(String(s.status || '').toUpperCase()));
+                const groupRoomNumbers = activeGroupRows.map(s => s.room_number || (Array.isArray(s.rooms) ? s.rooms[0] : '')).filter(Boolean);
+                const canBulkCheckIn = isMultiRoomGroup && pendingGroupRows.length > 1 && String(res.checkIn || '').slice(0, 10) <= todayStr;
+                const canBulkCheckOut = isMultiRoomGroup && checkedInGroupRows.length > 1;
 
                 return (
                   <tr
@@ -615,6 +639,11 @@ export default function ReservationManagementView({ isSubTab = false }) {
                       >
                         {res.id}
                       </div>
+                      {isMultiRoomGroup && (
+                        <div className="mt-1 inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9.5px] font-black">
+                          Room {res.roomIndex || res.room_index || 1}/{declaredRoomsCount}
+                        </div>
+                      )}
                       {res.hash && (
                         <div className="text-[10px] text-slate-400 font-mono mt-0.5">
                           HASH: {res.hash}
@@ -690,6 +719,11 @@ export default function ReservationManagementView({ isSubTab = false }) {
                             <span className="font-semibold">{res.guestType}</span>
                             <span>🚶</span>
                           </div>
+                          {isMultiRoomGroup && groupRoomNumbers.length > 0 && (
+                            <div className="mt-1 inline-flex items-center gap-1 bg-sky-50 border border-sky-200 text-sky-800 px-2 py-0.5 rounded text-[10px] font-bold">
+                              <span>{declaredRoomsCount} Rooms: {groupRoomNumbers.map(n => `R${n}`).join(', ')}</span>
+                            </div>
+                          )}
 
                           {/* Yellow Note (Screenshot 2: Hiten Palreja, Mr Manoj) */}
                           {res.note && (
@@ -845,14 +879,26 @@ export default function ReservationManagementView({ isSubTab = false }) {
                     <td className="py-3.5 px-4 align-top whitespace-nowrap text-center">
                       <div className="flex items-center justify-center flex-wrap gap-1.5">
                         {(['CONFIRMED', 'PENDING', 'RESERVED'].includes(res.status)) && (
-                          <button
-                            onClick={() => setCheckInModalRes(res)}
-                            className="px-2.5 py-1 bg-violet-600 hover:bg-violet-700 text-white rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition shadow-xs cursor-pointer"
-                            title="Check In Guest with Room & Time (Marks Room Occupied)"
-                          >
-                            <UserCheck className="w-3 h-3" />
-                            <span>Check In</span>
-                          </button>
+                          <>
+                            <button
+                              onClick={() => setCheckInModalRes(res)}
+                              className="px-2.5 py-1 bg-violet-600 hover:bg-violet-700 text-white rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition shadow-xs cursor-pointer"
+                              title="Check In Guest with Room & Time (Marks Room Occupied)"
+                            >
+                              <UserCheck className="w-3 h-3" />
+                              <span>Check In</span>
+                            </button>
+                            {canBulkCheckIn && updateGroupReservationStatus && (
+                              <button
+                                onClick={() => updateGroupReservationStatus(res.id, groupKey, 'CHECKED_IN')}
+                                className="px-2.5 py-1 bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition shadow-xs cursor-pointer"
+                                title={`Check in all ${pendingGroupRows.length} linked rooms at once`}
+                              >
+                                <UserCheck className="w-3 h-3" />
+                                <span>Check In All ({pendingGroupRows.length})</span>
+                              </button>
+                            )}
+                          </>
                         )}
                         {(['CHECKEDIN', 'CHECKED_IN', 'OCCUPIED'].includes(res.status)) && (
                           <>
@@ -891,6 +937,16 @@ export default function ReservationManagementView({ isSubTab = false }) {
                               <LogOut className="w-3 h-3" />
                               <span>Check Out</span>
                             </button>
+                            {canBulkCheckOut && updateGroupReservationStatus && (
+                              <button
+                                onClick={() => updateGroupReservationStatus(res.id, groupKey, 'CHECKED_OUT')}
+                                className="px-2.5 py-1 bg-rose-800 hover:bg-rose-900 text-white rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition shadow-xs cursor-pointer"
+                                title={`Check out all ${checkedInGroupRows.length} linked rooms at once`}
+                              >
+                                <LogOut className="w-3 h-3" />
+                                <span>Check Out All ({checkedInGroupRows.length})</span>
+                              </button>
+                            )}
                           </>
                         )}
 

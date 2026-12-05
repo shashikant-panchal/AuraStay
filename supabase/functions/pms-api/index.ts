@@ -54,7 +54,7 @@ const ROOM_TYPE_SAFE_COLUMNS =
   "id, hotel_id, name, label, bedding_type, max_adults, max_extra, max_children, area_sqft, base_price, extra_bed_price, child_price, amenities, description, notes, is_booking_engine";
 
 const RESERVATION_SAFE_COLUMNS =
-  "id, hotel_id, guest, guest_email, guest_phone, guest_country, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, guest_id_type, guest_id_number, guest_id_city, source, amount, paid, advance_paid, due, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, nights, special_requests, notes";
+  "id, hotel_id, cm_booking_id, room_index, total_rooms, guest, guest_email, guest_phone, guest_country, room, room_number, room_type, check_in, check_out, actual_check_in_time, actual_check_out_time, expected_check_out_time, guest_id_type, guest_id_number, guest_id_city, source, amount, paid, advance_paid, due, payment_mode, billing_mode, organisation, gstin, status, payment, created_at, rate_plan, adults, children, nights, special_requests, notes";
 
 const supabaseAdmin =
   SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
