@@ -26,7 +26,8 @@ import BookingVoucher from '../common/BookingVoucher';
 import {
   isBookingComSource,
   isCheckedOutStatus,
-  isCancelledReservation
+  isCancelledReservation,
+  summarizeBookingGroup
 } from '../../utils/bookingHelpers';
 
 export default function FolioBillingModal({ isOpen, onClose, room, reservation, initialTab = 'charges' }) {
@@ -542,11 +543,20 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
               <Receipt className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center space-x-2">
+              <div className="flex items-center flex-wrap gap-2">
                 <h3 className="text-base font-black tracking-wide">Guest Folio & Booking Invoice</h3>
                 <span className="text-[10px] font-mono bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full border border-indigo-400/30">
                   FOL-2026-{roomNum}
                 </span>
+                {(() => {
+                  const gSum = summarizeBookingGroup(reservation, reservations);
+                  if (!gSum.isMultiRoom) return null;
+                  return (
+                    <span className="text-[10px] font-bold bg-emerald-500/20 text-emerald-200 px-2.5 py-0.5 rounded-full border border-emerald-400/30">
+                      {gSum.totalRooms} Rooms Booked ({gSum.roomNumbersLabel}) • Complete Total: ₹{gSum.totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </span>
+                  );
+                })()}
               </div>
               {isEditingGuestName ? (
                 <form onSubmit={handleSaveHeaderGuestName} className="flex items-center space-x-1.5 mt-1">
@@ -907,20 +917,12 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
                     ...reservation,
                     guest: guestName,
                     amount: backendRoomAmount,
-                    total: backendRoomAmount,
-                    paid: backendRoomAmount
+                    total: backendRoomAmount
                   }}
                   folioItems={folioItems}
                   paymentEntries={paymentEntries}
-                  subtotalCharges={backendRoomAmount}
-                  discountAmount={0}
-                  discountPercent={0}
-                  grandTotal={backendRoomAmount}
-                  totalPaid={backendRoomAmount}
-                  balanceDue={0}
                   currentHotel={currentHotel}
                   voucherType={voucherType}
-                  voucherNo={reservation?.id || `00${roomNum}46`}
                 />
               </div>
             </div>
@@ -933,20 +935,12 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
                   ...reservation,
                   guest: guestName,
                   amount: backendRoomAmount,
-                  total: backendRoomAmount,
-                  paid: backendRoomAmount
+                  total: backendRoomAmount
                 }}
                 folioItems={folioItems}
                 paymentEntries={paymentEntries}
-                subtotalCharges={backendRoomAmount}
-                discountAmount={0}
-                discountPercent={0}
-                grandTotal={backendRoomAmount}
-                totalPaid={backendRoomAmount}
-                balanceDue={0}
                 currentHotel={currentHotel}
                 voucherType={voucherType}
-                voucherNo={reservation?.id || `00${roomNum}46`}
               />
             </div>
           )}

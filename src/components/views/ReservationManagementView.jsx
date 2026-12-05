@@ -828,8 +828,9 @@ export default function ReservationManagementView({ isSubTab = false }) {
                           <div
                             onClick={() => setInvoiceModalData(res)}
                             className="text-[10px] font-bold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer mt-1"
+                            title={isMultiRoomGroup ? `Open Complete Consolidated Invoice (${declaredRoomsCount} Rooms)` : 'Open Booking Invoice'}
                           >
-                            {res.invoiceNumber}
+                            {isMultiRoomGroup ? `Invoice (${declaredRoomsCount} Rms)` : res.invoiceNumber}
                           </div>
                         )}
                       </div>
@@ -842,21 +843,33 @@ export default function ReservationManagementView({ isSubTab = false }) {
                           <span className="font-black text-xs text-slate-900 block">
                             ₹{res.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </span>
+                          {isMultiRoomGroup && (
+                            <span className="inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 mr-1">
+                              All {declaredRoomsCount} Rms: ₹{activeGroupRows.reduce((s, r) => s + (Number(r.total ?? r.amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </span>
+                          )}
                           <span className="inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
                             Booking.com OTA
                           </span>
                         </div>
                       ) : (
-                        <button
-                          onClick={() => handleOpenPayments(res)}
-                          className="group flex items-center space-x-1.5 px-2 py-1 -mx-2 rounded-lg hover:bg-sky-50 text-slate-900 transition text-left cursor-pointer"
-                          title="Click to view & collect payments"
-                        >
-                          <span className="font-black text-xs text-slate-900 group-hover:text-sky-700">
-                            ₹{res.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </span>
-                          <CreditCard className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-600 transition" />
-                        </button>
+                        <div className="space-y-0.5">
+                          <button
+                            onClick={() => handleOpenPayments(res)}
+                            className="group flex items-center space-x-1.5 px-2 py-1 -mx-2 rounded-lg hover:bg-sky-50 text-slate-900 transition text-left cursor-pointer"
+                            title="Click to view & collect payments"
+                          >
+                            <span className="font-black text-xs text-slate-900 group-hover:text-sky-700">
+                              ₹{res.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </span>
+                            <CreditCard className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-600 transition" />
+                          </button>
+                          {isMultiRoomGroup && (
+                            <span className="inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              All {declaredRoomsCount} Rms: ₹{activeGroupRows.reduce((s, r) => s + (Number(r.total ?? r.amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </td>
 

@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
 import IdDocumentScanner from '../common/IdDocumentScanner';
-import { isActiveRevenueReservation, buildDriverWhatsAppUrl } from '../../utils/bookingHelpers';
+import { isActiveRevenueReservation, buildDriverWhatsAppUrl, summarizeBookingGroup } from '../../utils/bookingHelpers';
 
 export default function Guest360Modal({ isOpen, onClose, room, reservation }) {
   const {
@@ -535,6 +535,7 @@ export default function Guest360Modal({ isOpen, onClose, room, reservation }) {
                   <div className="space-y-2">
                     {guestHistory.map((stay, idx) => {
                       const isActive = isActiveRevenueReservation(stay);
+                      const stayGroup = summarizeBookingGroup(stay, reservations);
                       return (
                         <div key={stay.id || idx} className="bg-slate-50 hover:bg-slate-100/80 transition-colors border border-slate-200/80 rounded-xl p-3 flex items-center justify-between">
                           <div className="flex items-center space-x-3">
@@ -544,6 +545,11 @@ export default function Guest360Modal({ isOpen, onClose, room, reservation }) {
                             <div>
                               <p className="text-xs font-bold text-slate-900">
                                 {stay.room || `Room #${stay.room_number || '—'}`} • <span className="font-mono text-[11px] text-slate-500">#{stay.id}</span>
+                                {stayGroup.isMultiRoom && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9.5px] font-black">
+                                    Room {stay.roomIndex || 1}/{stayGroup.totalRooms} ({stayGroup.roomNumbersLabel})
+                                  </span>
+                                )}
                               </p>
                               <p className="text-[11px] text-slate-500">
                                 {String(stay.checkIn || stay.check_in || '').slice(0, 10)} → {String(stay.checkOut || stay.check_out || '').slice(0, 10)}
@@ -554,6 +560,11 @@ export default function Guest360Modal({ isOpen, onClose, room, reservation }) {
                             <p className={`text-xs font-black font-mono ${isActive ? 'text-slate-900' : 'text-slate-400 line-through'}`}>
                               ₹{Number(stay.amount || 0).toLocaleString('en-IN')}
                             </p>
+                            {stayGroup.isMultiRoom && isActive && (
+                              <span className="block text-[9.5px] font-bold text-sky-700">
+                                Full ({stayGroup.totalRooms} Rms): ₹{stayGroup.totalAmount.toLocaleString('en-IN')}
+                              </span>
+                            )}
                             <span className={`text-[10px] font-bold ${isActive ? 'text-emerald-600' : 'text-rose-600'}`}>
                               {String(stay.status || 'CONFIRMED').replace('_', ' ')}
                             </span>

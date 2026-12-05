@@ -155,3 +155,188 @@ export function buildGuestDriverInfoWhatsAppUrl({
 export async function compressCustomerIdPhoto(file) {
   return compressImageFile(file, { maxDim: 960, maxBytes: 55 * 1024 });
 }
+
+const MULTI_ROOM_SUFFIX_RE = /-R(\d+)$/i;
+
+function round2Currency(val) {
+  return Math.round((Number(val) || 0) * 100) / 100;
+}
+
+export function extractRoomNumFromReservation(res) {
+  if (!res) return '';
+  const direct = String(res.room_number || res.roomNumber || '').trim();
+  if (direct && !/unassigned/i.test(direct)) {
+    const cleaned = direct.replace(/^Room\s*/i, '').trim();
+    if (cleaned) return cleaned;
+  }
+  const fromRoom = String(res.room || '').match(/\b(\d+)\b/)?.[1];
+  return fromRoom || '';
+}
+
+export function getReservationGroupKey(res) {
+  if (!res) return '';
+  const cm = String(res.cmBookingId || res.cm_booking_id || '').trim();
+  if (cm) return cm;
+  const rawId = String(res.id || '').trim();
+  return rawId.replace(MULTI_ROOM_SUFFIX_RE, '') || rawId;
+}
+
+export function getSiblingReservations(reservation, allReservations = [], { includeCancelled = false } = {}) {
+  if (!reservation) return [];
+  const list = Array.isArray(allReservations) ? allReservations : [];
+  const myId = String(reservation.id || '').trim();
+  const myCm = String(reservation.cmBookingId || reservation.cm_booking_id || '').trim();
+  const myBase = myId.replace(MULTI_ROOM_SUFFIX_RE, '');
+  const myHotel = reservation.hotelId || reservation.hotel_id || '';
+  const myIsCancelled = isCancelledReservation(reservation);
+
+  const matched = list.filter((r) => {
+    if (!r) return false;
+    const rHotel = r.hotelId || r.hotel_id || '';
+    if (myHotel && rHotel && rHotel !== myHotel) return false;
+
+    const rId = String(r.id || '').trim();
+    const rCm = String(r.cmBookingId || r.cm_booking_id || '').trim();
+    const rBase = rId.replace(MULTI_ROOM_SUFFIX_RE, '');
+
+    if (myCm && rCm && myCm === rCm) return true;
+    if (myBase && rBase === myBase) {
+      if (rId === myId) return true;
+      if (MULTI_ROOM_SUFFIX_RE.test(rId) || MULTI_ROOM_SUFFIX_RE.test(myId)) return true;
+    }
+    return false;
+  });
+
+  let siblings = matched.length > 0 ? matched : [reservation];
+  if (!includeCancelled && !myIsCancelled) {
+    const activeOnly = siblings.filter((s) => !isCancelledReservation(s));
+    if (activeOnly.length > 0) siblings = activeOnly;
+  }
+
+  return [...siblings].sort((a, b) => {
+    const idxA = Number(a.roomIndex || a.room_index) || (MULTI_ROOM_SUFFIX_RE.test(String(a.id || '')) ? Number(String(a.id).match(MULTI_ROOM_SUFFIX_RE)[1]) : 1);
+    const idxB = Number(b.roomIndex || b.room_index) || (MULTI_ROOM_SUFFIX_RE.test(String(b.id || '')) ? Number(String(b.id).match(MULTI_ROOM_SUFFIX_RE)[1]) : 1);
+    if (idxA !== idxB) return idxA - idxB;
+    const rmA = extractRoomNumFromReservation(a);
+    const rmB = extractRoomNumFromReservation(b);
+    return rmA.localeCompare(rmB, undefined, { numeric: true });
+  });
+}
+
+export function summarizeBookingGroup(reservation, allReservations = [], { includeCancelled = false } = {}) {
+  if (!reservation) {
+    return {
+      masterBookingId: '',
+      siblings: [],
+      allocatedCount: 0,
+      totalRooms: 1,
+      isMultiRoom: false,
+      roomsDetail: [],
+      roomNumbers: [],
+      roomNumbersLabel: 'Unassigned',
+      categoryBreakdown: 'Standard Room × 1',
+      guestNames: [],
+      totalAdults: 1,
+      totalChildren: 0,
+      totalAmount: 0,
+      totalPaid: 0,
+      totalDue: 0,
+      paymentStatus: 'PENDING'
+    };
+  }
+
+  const siblings = getSiblingReservations(reservation, allReservations, { includeCancelled });
+  const myCm = String(reservation.cmBookingId || reservation.cm_booking_id || '').trim();
+  const myBase = String(reservation.id || '').trim().replace(MULTI_ROOM_SUFFIX_RE, '');
+  const masterBookingId = myCm || myBase || String(reservation.id || '');
+  const declaredTotal = Math.max(
+    siblings.length,
+    ...siblings.map((s) => Number(s.totalRooms || s.total_rooms) || 1)
+  );
+  const isMultiRoom = siblings.length > 1 || declaredTotal > 1;
+
+  const categoryCounts = new Map();
+  const guestNameSet = new Set();
+  const roomNumbers = [];
+  let totalAdults = 0;
+  let totalChildren = 0;
+  let totalAmount = 0;
+  let totalPaid = 0;
+
+  const roomsDetail = siblings.map((s, idx) => {
+    const rmNum = extractRoomNumFromReservation(s) || 'Pending';
+    if (rmNum && rmNum !== 'Pending' && !roomNumbers.includes(rmNum)) roomNumbers.push(rmNum);
+    const cat = String(s.roomType || s.room_type || 'Standard Room').trim();
+    categoryCounts.set(cat, (categoryCounts.get(cat) || 0) + 1);
+
+    const gName = String(s.guest || reservation.guest || 'Guest').trim();
+    if (gName) guestNameSet.add(gName);
+
+    const adults = Math.max(1, Number(s.adults) || 2);
+    const children = Math.max(0, Number(s.children) || 0);
+    totalAdults += adults;
+    totalChildren += children;
+
+    const amt = round2Currency(
+      s.amount !== undefined && s.amount !== null && !Number.isNaN(Number(s.amount))
+        ? Number(s.amount)
+        : Number(s.total || 0)
+    );
+    const rawPaid = s.paid !== undefined && s.paid !== null && !Number.isNaN(Number(s.paid))
+      ? Number(s.paid)
+      : Number(s.advance_paid || 0);
+    const stPay = String(s.payment || '').trim().toUpperCase();
+    const effectivePaid = rawPaid > 0 ? round2Currency(rawPaid) : (stPay === 'PAID' ? amt : 0);
+
+    totalAmount = round2Currency(totalAmount + amt);
+    totalPaid = round2Currency(totalPaid + effectivePaid);
+
+    return {
+      id: s.id,
+      roomIndex: Number(s.roomIndex || s.room_index) || idx + 1,
+      roomNumber: rmNum,
+      roomType: cat,
+      ratePlan: s.ratePlan || s.rate_plan || 'EP - Room Only',
+      guest: gName,
+      adults,
+      children,
+      status: String(s.status || 'CONFIRMED').toUpperCase(),
+      payment: stPay || (amt > 0 && effectivePaid >= amt ? 'PAID' : 'PENDING'),
+      amount: amt,
+      paid: effectivePaid,
+      due: round2Currency(Math.max(0, amt - effectivePaid)),
+      nights: Math.max(1, Number(s.nights) || 1),
+      checkIn: String(s.checkIn || s.check_in || '').slice(0, 10),
+      checkOut: String(s.checkOut || s.check_out || '').slice(0, 10)
+    };
+  });
+
+  const categoryBreakdown = Array.from(categoryCounts.entries())
+    .map(([cat, count]) => `${cat} × ${count}`)
+    .join(', ');
+  const totalDue = round2Currency(Math.max(0, totalAmount - totalPaid));
+  const paymentStatus = totalAmount > 0 && totalDue <= 0.01
+    ? 'PAID'
+    : totalPaid > 0
+      ? 'PARTIAL'
+      : 'PENDING';
+
+  return {
+    masterBookingId,
+    siblings,
+    allocatedCount: siblings.length,
+    totalRooms: declaredTotal,
+    isMultiRoom,
+    roomsDetail,
+    roomNumbers,
+    roomNumbersLabel: roomNumbers.length > 0 ? roomNumbers.join(', ') : 'Unassigned',
+    categoryBreakdown: categoryBreakdown || `${reservation.roomType || reservation.room_type || 'Standard Room'} × 1`,
+    guestNames: Array.from(guestNameSet),
+    totalAdults,
+    totalChildren,
+    totalAmount,
+    totalPaid,
+    totalDue,
+    paymentStatus
+  };
+}

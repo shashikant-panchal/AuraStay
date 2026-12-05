@@ -36,7 +36,8 @@ import {
   isBookingComSource,
   isCheckedOutStatus,
   isCancelledReservation,
-  buildDriverWhatsAppUrl
+  buildDriverWhatsAppUrl,
+  summarizeBookingGroup
 } from '../../utils/bookingHelpers';
 
 function toLocalIsoDate(dateObj = new Date()) {
@@ -1534,6 +1535,19 @@ export default function StayViewCalendar() {
                   Room #{selectedBooking.roomNumber} ({selectedBooking.roomType})
                 </span>
               </div>
+              {(() => {
+                const matched = (reservations || []).find(r => r.id === selectedBooking.id) || selectedBooking.rawRes || selectedBooking;
+                const gSum = summarizeBookingGroup(matched, reservations);
+                if (!gSum.isMultiRoom) return null;
+                return (
+                  <div className="flex justify-between items-center bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                    <span className="text-emerald-800 font-bold">Multi-Room Group ({gSum.totalRooms} Rooms):</span>
+                    <span className="font-black text-emerald-950">
+                      #{gSum.roomNumbersLabel} • ₹{gSum.totalAmount.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                );
+              })()}
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Stay Dates:</span>
                 <span className="font-semibold text-slate-800">

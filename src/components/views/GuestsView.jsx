@@ -38,7 +38,8 @@ import {
   isActiveRevenueReservation,
   isCancelledReservation,
   isCheckedOutStatus,
-  buildDriverWhatsAppUrl
+  buildDriverWhatsAppUrl,
+  summarizeBookingGroup
 } from '../../utils/bookingHelpers';
 
 const DEFAULT_HOTEL_GUESTS = [];
@@ -94,12 +95,17 @@ export default function GuestsView() {
         : rawSt;
       const bookingAmount = Number(r.amount || r.total || 0);
       const rollup = guestRollupMap.map.get(guestRollupMap.getGuestKey(r)) || { stays: 0, totalSpend: 0 };
+      const groupInfo = summarizeBookingGroup(r, reservations);
 
       return {
         id: r.id || `GST-${i + 1}`,
         isReservation: true,
         isCancelled,
         countsTowardRev,
+        isMultiRoom: groupInfo.isMultiRoom,
+        totalRooms: groupInfo.totalRooms,
+        roomNumbersLabel: groupInfo.roomNumbersLabel,
+        groupTotalAmount: groupInfo.totalAmount,
         name: r.guest || 'Guest',
         email: r.guestEmail || r.guest_email || '',
         phone: r.guestPhone || r.guest_phone || '',
@@ -748,6 +754,11 @@ export default function GuestsView() {
                           <span className="font-black text-slate-900">
                             ₹{Number(g.bookingRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </span>
+                          {g.isMultiRoom && (
+                            <span className="block text-[10px] font-bold text-sky-700">
+                              {g.totalRooms} Rooms ({g.roomNumbersLabel}): ₹{Number(g.groupTotalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          )}
                           {g.stays > 1 && g.lifetimeSpend > g.bookingRevenue && (
                             <span className="block text-[10px] font-semibold text-emerald-700">
                               Lifetime ({g.stays}): ₹{Number(g.lifetimeSpend || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -1313,7 +1324,9 @@ export default function GuestsView() {
                       <span className="font-bold text-emerald-950 block font-mono">
                         {selectedGuestProfile.isCancelled
                           ? 'Booking Revenue: ₹0.00 (Cancelled)'
-                          : `Booking Amount: ₹${Number(selectedGuestProfile.bookingRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                          : selectedGuestProfile.isMultiRoom
+                            ? `Complete Booking (${selectedGuestProfile.totalRooms} Rooms: ${selectedGuestProfile.roomNumbersLabel}): ₹${Number(selectedGuestProfile.groupTotalAmount || selectedGuestProfile.bookingRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • This Room: ₹${Number(selectedGuestProfile.bookingRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                            : `Booking Amount: ₹${Number(selectedGuestProfile.bookingRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                       </span>
                       <span className="text-[11px] text-emerald-700 font-semibold block">
                         Guest Lifetime Booked Revenue: ₹{Number(selectedGuestProfile.lifetimeSpend || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • {selectedGuestProfile.stays || 0} Active Stay{selectedGuestProfile.stays === 1 ? '' : 's'} • Status: {selectedGuestProfile.status}

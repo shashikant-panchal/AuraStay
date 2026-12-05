@@ -24,7 +24,8 @@ import {
   isBookingComSource,
   isCheckedOutStatus,
   isCancelledReservation,
-  buildDriverWhatsAppUrl
+  buildDriverWhatsAppUrl,
+  summarizeBookingGroup
 } from '../../utils/bookingHelpers';
 
 export default function ReservationDetailsModal({
@@ -168,6 +169,7 @@ export default function ReservationDetailsModal({
   const paymentMode = activeReservation.payment_mode || activeReservation.paymentMode || 'UPI';
 
   const fmt = (val) => Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const groupSummary = summarizeBookingGroup(activeReservation, reservations);
 
   const formatTimestamp = (ts) => {
     if (!ts) return '';
@@ -560,9 +562,14 @@ export default function ReservationDetailsModal({
                 </div>
                 <div>
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-0.5">Room &amp; Category</span>
-                  <p className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                  <p className="text-sm font-black text-slate-900 flex items-center gap-1.5 flex-wrap">
                     <BedDouble className="w-3.5 h-3.5 text-indigo-600" />
-                    Room #{roomNum} ({roomCategory})
+                    <span>Room #{roomNum} ({roomCategory})</span>
+                    {groupSummary.isMultiRoom && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-black">
+                        {groupSummary.totalRooms} Rooms Booked ({groupSummary.roomNumbersLabel})
+                      </span>
+                    )}
                   </p>
                 </div>
                 <div>
@@ -680,6 +687,47 @@ export default function ReservationDetailsModal({
                 </div>
               </div>
 
+              {/* Multi-Room Breakdown Panel (shown whenever booking has >1 room) */}
+              {groupSummary.isMultiRoom && (
+                <div className="bg-emerald-50/50 border border-emerald-200 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h4 className="text-[10px] font-black text-emerald-950 uppercase tracking-wider">
+                      Complete Multi-Room Booking ({groupSummary.totalRooms} Rooms • #{groupSummary.masterBookingId})
+                    </h4>
+                    <span className="text-[11px] font-black text-emerald-800">
+                      Combined Total: ₹{fmt(groupSummary.totalAmount)} ({groupSummary.totalAdults} Adults)
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto bg-white rounded-xl border border-emerald-200/80">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-emerald-50 text-emerald-900 font-bold uppercase text-[9.5px] border-b border-emerald-100">
+                        <tr>
+                          <th className="py-1.5 px-2.5">Room #</th>
+                          <th className="py-1.5 px-2.5">Category</th>
+                          <th className="py-1.5 px-2.5">Guest / Plan</th>
+                          <th className="py-1.5 px-2.5">Status</th>
+                          <th className="py-1.5 px-2.5 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {groupSummary.roomsDetail.map((rm) => (
+                          <tr key={rm.id} className={String(rm.id) === String(resId) ? 'bg-sky-50/60 font-semibold' : ''}>
+                            <td className="py-1.5 px-2.5 font-mono font-bold text-slate-900">R{rm.roomNumber}</td>
+                            <td className="py-1.5 px-2.5 text-slate-700">{rm.roomType}</td>
+                            <td className="py-1.5 px-2.5 text-slate-800">
+                              <span>{rm.guest}</span>
+                              <span className="text-[10px] text-slate-400 block">{rm.ratePlan} • {rm.adults}A{rm.children ? ` ${rm.children}C` : ''}</span>
+                            </td>
+                            <td className="py-1.5 px-2.5 font-bold text-slate-700">{rm.status.replace('_', ' ')}</td>
+                            <td className="py-1.5 px-2.5 text-right font-mono font-bold text-slate-900">₹{fmt(rm.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               {/* Stay Timings & Audit Dates */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-2.5">
                 <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Stay &amp; Check-In / Check-Out Schedule</h4>
@@ -733,19 +781,33 @@ export default function ReservationDetailsModal({
                   )}
                 </div>
 
-                <div className={`grid ${isBookingCom ? 'grid-cols-1' : 'grid-cols-3'} gap-3 text-center`}>
+                <div className={`grid ${isBookingCom ? (groupSummary.isMultiRoom ? 'grid-cols-2' : 'grid-cols-1') : 'grid-cols-3'} gap-3 text-center`}>
                   <div className="bg-white p-3 rounded-xl border border-indigo-100 shadow-2xs">
-                    <span className="text-[10px] text-slate-500 block">Booking Total</span>
+                    <span className="text-[10px] text-slate-500 block">
+                      {groupSummary.isMultiRoom ? `Room #${roomNum} Tariff` : 'Booking Total'}
+                    </span>
                     <span className="text-base font-black text-slate-900 font-mono">₹{fmt(totalAmount)}</span>
                   </div>
+                  {groupSummary.isMultiRoom && isBookingCom && (
+                    <div className="bg-white p-3 rounded-xl border border-emerald-200 shadow-2xs">
+                      <span className="text-[10px] text-emerald-700 font-bold block">
+                        Complete Booking ({groupSummary.totalRooms} Rooms)
+                      </span>
+                      <span className="text-base font-black text-emerald-900 font-mono">₹{fmt(groupSummary.totalAmount)}</span>
+                    </div>
+                  )}
                   {!isBookingCom && (
                     <>
                       <div className="bg-white p-3 rounded-xl border border-emerald-100 shadow-2xs">
-                        <span className="text-[10px] text-slate-500 block">Paid / Advance</span>
+                        <span className="text-[10px] text-slate-500 block">
+                          Paid / Advance {groupSummary.isMultiRoom ? `(All ${groupSummary.totalRooms}: ₹${fmt(groupSummary.totalPaid)})` : ''}
+                        </span>
                         <span className="text-base font-black text-emerald-700 font-mono">₹{fmt(paidAmount)}</span>
                       </div>
                       <div className="bg-white p-3 rounded-xl border border-amber-100 shadow-2xs">
-                        <span className="text-[10px] text-slate-500 block">Balance Due</span>
+                        <span className="text-[10px] text-slate-500 block">
+                          Balance Due {groupSummary.isMultiRoom ? `(All ${groupSummary.totalRooms}: ₹${fmt(groupSummary.totalDue)})` : ''}
+                        </span>
                         <span className="text-base font-black text-amber-700 font-mono">₹{fmt(balanceDue)}</span>
                       </div>
                     </>
@@ -828,7 +890,7 @@ export default function ReservationDetailsModal({
                 className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-xs flex items-center space-x-1.5 transition shadow-xs cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Booking Invoice</span>
+                <span>{groupSummary.isMultiRoom ? `Complete Invoice (${groupSummary.totalRooms} Rooms)` : 'Booking Invoice'}</span>
               </button>
             )}
           </div>

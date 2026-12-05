@@ -50,7 +50,8 @@ import {
   isBookingComSource,
   isCheckedOutStatus,
   isCancelledReservation,
-  buildDriverWhatsAppUrl
+  buildDriverWhatsAppUrl,
+  summarizeBookingGroup
 } from '../../utils/bookingHelpers';
 
 export default function DashboardView() {
@@ -138,6 +139,7 @@ export default function DashboardView() {
         floor,
         effectiveStatus,
         activeReservation: activeRes,
+        groupSummary: (activeRes && (isOccupied || isReserved)) ? summarizeBookingGroup(activeRes, reservations) : null,
         upcomingReservation,
         actualCheckInTime: activeRes?.actualCheckInTime || activeRes?.actual_check_in_time || '',
         actualCheckOutTime: activeRes?.actualCheckOutTime || activeRes?.actual_check_out_time || '',
@@ -648,6 +650,7 @@ export default function DashboardView() {
                 const matchedRoom = enrichedRooms.find(rm => String(rm.roomNumber) === roomNum);
                 const driverPhone = res.driverPhone || res.driver_phone || '';
                 const driverName = res.driverName || res.driver_name || '';
+                const gSum = summarizeBookingGroup(res, reservations);
                 const driverWaUrl = driverPhone
                   ? buildDriverWhatsAppUrl({
                       driverName,
@@ -691,6 +694,11 @@ export default function DashboardView() {
                         </div>
                         <div className="text-[11px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                           <span className="font-mono font-bold text-slate-800">Room #{roomNum}</span>
+                          {gSum.isMultiRoom && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9.5px] font-black">
+                              {gSum.totalRooms} Rooms ({gSum.roomNumbersLabel})
+                            </span>
+                          )}
                           <span>•</span>
                           <span>{String(res.checkIn || res.check_in || '').slice(0, 10)} → {String(res.checkOut || res.check_out || '').slice(0, 10)}</span>
                           <span>•</span>
@@ -703,7 +711,10 @@ export default function DashboardView() {
                               {res.guestPhone || res.guest_phone}
                             </span>
                           )}
-                          <span className="font-bold text-slate-700">₹{Number(res.amount || 0).toLocaleString('en-IN')}</span>
+                          <span className="font-bold text-slate-700">
+                            ₹{Number(res.amount || 0).toLocaleString('en-IN')}
+                            {gSum.isMultiRoom ? ` (Full Booking: ₹${gSum.totalAmount.toLocaleString('en-IN')})` : ''}
+                          </span>
                           {driverName && (
                             <span className="text-emerald-700 font-semibold">Driver: {driverName}</span>
                           )}
@@ -960,6 +971,11 @@ export default function DashboardView() {
                                   <p className="text-[10px] font-bold text-violet-700 mt-1 truncate">
                                     Awaiting Check-In • {room.bookingSource}
                                   </p>
+                                  {room.groupSummary?.isMultiRoom && (
+                                    <span className="mt-1 inline-block text-[9.5px] font-black px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                      {room.groupSummary.totalRooms} Rooms ({room.groupSummary.roomNumbersLabel}) • ₹{room.groupSummary.totalAmount.toLocaleString('en-IN')}
+                                    </span>
+                                  )}
                                 </div>
 
                                 <div className="pt-1 flex items-center justify-between text-xs">
@@ -990,6 +1006,11 @@ export default function DashboardView() {
                                         <Clock className="w-3 h-3 text-emerald-600 shrink-0" />
                                         <span>In: {formatRoomTimestamp(room.actualCheckInTime)}</span>
                                       </p>
+                                    )}
+                                    {room.groupSummary?.isMultiRoom && (
+                                      <span className="mt-1 inline-block text-[9.5px] font-black px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                        {room.groupSummary.totalRooms} Rooms ({room.groupSummary.roomNumbersLabel}) • ₹{room.groupSummary.totalAmount.toLocaleString('en-IN')}
+                                      </span>
                                     )}
                                   </div>
                                 </div>
