@@ -9,7 +9,7 @@ import CheckInModal from '../modals/CheckInModal';
 import CollectPaymentModal from '../modals/CollectPaymentModal';
 import { compareCategoryNames } from '../../utils/roomSort';
 import { getLocalTodayStr, resolveRoomTodayState } from '../../utils/roomState';
-import { isActiveRevenueReservation, isBookingComSource, isCheckedOutStatus } from '../../utils/bookingHelpers';
+import { isActiveRevenueReservation, isBookingComSource, isCheckedOutStatus, summarizeBookingGroup } from '../../utils/bookingHelpers';
 import {
   Building2,
   Home,
@@ -118,19 +118,23 @@ export default function FrontOfficeView() {
 
   const recentCheckIns = useMemo(() => {
     if (!reservations || reservations.length === 0) return [];
-    return reservations.map(r => ({
-      ...r,
-      id: r.id,
-      guest: r.guest,
-      room: r.room,
-      time: r.actualCheckInTime || r.actual_check_in_time
-        ? `Checked In: ${formatShortArrival(r.actualCheckInTime || r.actual_check_in_time)}`
-        : `Arrival: ${formatShortArrival('', r.checkIn || r.check_in)}`,
-      amount: Number(r.amount) || 0,
-      status: String(r.status || 'CONFIRMED').toUpperCase(),
-      phone: r.guestPhone || r.guest_phone || r.phone || '—',
-      idProof: r.actualCheckInTime || r.actual_check_in_time ? 'Verified at Check-In' : 'Awaiting Check-In'
-    }));
+    return reservations.map(r => {
+      const gSum = summarizeBookingGroup(r, reservations);
+      return {
+        ...r,
+        id: r.id,
+        guest: r.guest,
+        room: r.room,
+        roomDisplay: gSum.isMultiRoom ? `${gSum.totalRooms} Rooms: ${gSum.roomsWithCategoryLabel}` : r.room,
+        time: r.actualCheckInTime || r.actual_check_in_time
+          ? `Checked In: ${formatShortArrival(r.actualCheckInTime || r.actual_check_in_time)}`
+          : `Arrival: ${formatShortArrival('', r.checkIn || r.check_in)}`,
+        amount: Number(r.amount) || 0,
+        status: String(r.status || 'CONFIRMED').toUpperCase(),
+        phone: r.guestPhone || r.guest_phone || r.phone || '—',
+        idProof: r.actualCheckInTime || r.actual_check_in_time ? 'Verified at Check-In' : 'Awaiting Check-In'
+      };
+    });
   }, [reservations]);
 
   const handleDownloadReport = () => {
@@ -753,7 +757,7 @@ export default function FrontOfficeView() {
                         <span className="font-bold text-sm text-slate-900">{chk.guest}</span>
                       </div>
                       <div className="text-xs text-slate-500 mt-0.5">
-                        {chk.room} • {chk.time}
+                        {chk.roomDisplay || chk.room} • {chk.time}
                       </div>
                     </div>
                   </div>

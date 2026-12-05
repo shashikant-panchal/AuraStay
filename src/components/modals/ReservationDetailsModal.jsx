@@ -561,15 +561,14 @@ export default function ReservationDetailsModal({
                   </div>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-0.5">Room &amp; Category</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-0.5">Allotted Room(s) &amp; Category</span>
                   <p className="text-sm font-black text-slate-900 flex items-center gap-1.5 flex-wrap">
                     <BedDouble className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Room #{roomNum} ({roomCategory})</span>
-                    {groupSummary.isMultiRoom && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-black">
-                        {groupSummary.totalRooms} Rooms Booked ({groupSummary.roomNumbersLabel})
-                      </span>
-                    )}
+                    <span>
+                      {groupSummary.isMultiRoom
+                        ? `${groupSummary.totalRooms} Rooms: ${groupSummary.roomsWithCategoryLabel}`
+                        : `Room #${roomNum} (${roomCategory})`}
+                    </span>
                   </p>
                 </div>
                 <div>

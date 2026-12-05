@@ -314,6 +314,9 @@ export function summarizeBookingGroup(reservation, allReservations = [], { inclu
   const categoryBreakdown = Array.from(categoryCounts.entries())
     .map(([cat, count]) => `${cat} × ${count}`)
     .join(', ');
+  const roomsWithCategoryLabel = roomsDetail
+    .map((rm) => `Room #${rm.roomNumber} (${String(rm.roomType || 'Standard').replace(/\s+Room$/i, '')})`)
+    .join(', ');
   const totalDue = round2Currency(Math.max(0, totalAmount - totalPaid));
   const paymentStatus = totalAmount > 0 && totalDue <= 0.01
     ? 'PAID'
@@ -330,6 +333,8 @@ export function summarizeBookingGroup(reservation, allReservations = [], { inclu
     roomsDetail,
     roomNumbers,
     roomNumbersLabel: roomNumbers.length > 0 ? roomNumbers.join(', ') : 'Unassigned',
+    roomsHashLabel: roomNumbers.length > 0 ? roomNumbers.map((n) => `#${n}`).join(', ') : 'Unassigned',
+    roomsWithCategoryLabel: roomsWithCategoryLabel || 'Unassigned',
     categoryBreakdown: categoryBreakdown || `${reservation.roomType || reservation.room_type || 'Standard Room'} × 1`,
     guestNames: Array.from(guestNameSet),
     totalAdults,

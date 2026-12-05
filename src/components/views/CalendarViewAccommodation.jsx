@@ -18,6 +18,7 @@ import {
   Building2,
   Users
 } from 'lucide-react';
+import { summarizeBookingGroup } from '../../utils/bookingHelpers';
 
 export default function CalendarViewAccommodation() {
   const { showNotification, setIsCreateReservationModalOpen, reservations = [], rooms = [] } = useDashboard();
@@ -500,9 +501,15 @@ export default function CalendarViewAccommodation() {
                 <span className="text-slate-500">Booking ID:</span>
                 <span className="font-mono font-bold text-slate-800">{selectedReservation.id}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Allocated Room:</span>
-                <span className="font-bold text-slate-800">{selectedReservation.room}</span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 shrink-0">Allotted Room(s):</span>
+                <span className="font-bold text-slate-800 text-right">
+                  {(() => {
+                    const matched = (reservations || []).find(r => r.id === selectedReservation.id) || selectedReservation;
+                    const gSum = summarizeBookingGroup(matched, reservations);
+                    return gSum.isMultiRoom ? `${gSum.totalRooms} Rooms: ${gSum.roomsWithCategoryLabel}` : selectedReservation.room;
+                  })()}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Booking Source:</span>

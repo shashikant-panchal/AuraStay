@@ -47,7 +47,9 @@ import {
   isBookingComSource,
   isCheckedOutStatus,
   isCancelledReservation,
-  buildDriverWhatsAppUrl
+  buildDriverWhatsAppUrl,
+  summarizeBookingGroup,
+  extractRoomNumFromReservation
 } from '../../utils/bookingHelpers';
 import { getLocalTodayStr } from '../../utils/roomState';
 
@@ -581,7 +583,7 @@ export default function ReservationManagementView({ isSubTab = false }) {
                 </th>
                 <th className="py-3 px-4">
                   <div className="flex items-center space-x-1 cursor-pointer hover:text-slate-900">
-                    <span>DETAILS</span>
+                    <span>ALLOTTED ROOMS</span>
                     <span className="text-[10px] text-slate-400">↑↓</span>
                   </div>
                 </th>
@@ -768,25 +770,49 @@ export default function ReservationManagementView({ isSubTab = false }) {
                       </div>
                     </td>
 
-                    {/* 6. DETAILS */}
+                    {/* 6. ALLOTTED ROOMS & DETAILS */}
                     <td className="py-3.5 px-4 align-top">
-                      <div className="space-y-1">
-                        <div className="font-bold text-slate-800">{res.roomType}</div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="bg-slate-100 text-slate-600 font-bold px-1.5 py-0.5 rounded text-[10px]">
-                            {res.ratePlan}
-                          </span>
-                          {res.rooms.map(rm => (
-                            <span
-                              key={rm}
-                              className="bg-[#0e4860] text-white px-2 py-0.5 rounded text-[10px] font-bold flex items-center space-x-0.5"
-                            >
-                              <span className="text-[9px] text-sky-200">R</span>
-                              <span>{rm}</span>
+                      {(() => {
+                        const gSum = summarizeBookingGroup(res, contextReservations);
+                        const selfCleanNum = extractRoomNumFromReservation(res) || res.room_number || 'Pending';
+                        return (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {gSum.isMultiRoom ? (
+                                gSum.roomsDetail.map((rm) => {
+                                  const isSelf = String(rm.id) === String(res.id);
+                                  return (
+                                    <span
+                                      key={rm.id || rm.roomNumber}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-black inline-flex items-center gap-1 ${
+                                        isSelf
+                                          ? 'bg-[#0e4860] text-white'
+                                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                      }`}
+                                      title={`${rm.roomType} • ${rm.guest}`}
+                                    >
+                                      <span>Room #{rm.roomNumber}</span>
+                                      <span className="opacity-75 font-semibold text-[9px]">
+                                        ({String(rm.roomType || '').replace(/\s+Room$/i, '')})
+                                      </span>
+                                    </span>
+                                  );
+                                })
+                              ) : (
+                                <span className="bg-[#0e4860] text-white px-2 py-0.5 rounded text-[10px] font-black inline-flex items-center gap-1">
+                                  <span>Room #{selfCleanNum}</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-bold text-slate-700">
+                              {gSum.isMultiRoom ? gSum.categoryBreakdown : res.roomType}
+                            </div>
+                            <span className="inline-block bg-slate-100 text-slate-600 font-bold px-1.5 py-0.5 rounded text-[10px]">
+                              {res.ratePlan}
                             </span>
-                          ))}
-                        </div>
-                      </div>
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     {/* 7. STATUS */}
@@ -1234,12 +1260,17 @@ export default function ReservationManagementView({ isSubTab = false }) {
                   <span className="font-bold text-slate-800">{inspectedReservation.stayPeriod}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 font-medium block">Room Assigned</span>
-                  <span className="font-bold text-slate-800">
-                    {inspectedReservation.rooms.length > 0
-                      ? inspectedReservation.rooms.join(', ')
-                      : 'Unassigned'} ({inspectedReservation.roomType})
-                  </span>
+                  <span className="text-slate-400 font-medium block">Allotted Room(s)</span>
+                  {(() => {
+                    const gSum = summarizeBookingGroup(inspectedReservation, contextReservations);
+                    return (
+                      <span className="font-bold text-slate-800">
+                        {gSum.isMultiRoom
+                          ? `${gSum.totalRooms} Rooms: ${gSum.roomsWithCategoryLabel}`
+                          : `Room #${extractRoomNumFromReservation(inspectedReservation) || 'Unassigned'} (${inspectedReservation.roomType})`}
+                      </span>
+                    );
+                  })()}
                 </div>
               </div>
 

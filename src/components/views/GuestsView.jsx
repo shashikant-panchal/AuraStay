@@ -105,6 +105,8 @@ export default function GuestsView() {
         isMultiRoom: groupInfo.isMultiRoom,
         totalRooms: groupInfo.totalRooms,
         roomNumbersLabel: groupInfo.roomNumbersLabel,
+        roomsWithCategoryLabel: groupInfo.roomsWithCategoryLabel,
+        categoryBreakdown: groupInfo.categoryBreakdown,
         groupTotalAmount: groupInfo.totalAmount,
         name: r.guest || 'Guest',
         email: r.guestEmail || r.guest_email || '',
@@ -703,7 +705,16 @@ export default function GuestsView() {
                     </td>
 
                     <td className="py-3.5 px-3 font-bold text-slate-800">
-                      {g.room}
+                      {g.isMultiRoom ? (
+                        <div>
+                          <span className="text-slate-900">{g.room || '—'}</span>
+                          <span className="block text-[10px] font-bold text-emerald-700 mt-0.5">
+                            All {g.totalRooms} Rooms: {g.roomsWithCategoryLabel}
+                          </span>
+                        </div>
+                      ) : (
+                        <span>{g.room}</span>
+                      )}
                     </td>
 
                     <td className="py-3.5 px-3">
@@ -1221,6 +1232,16 @@ export default function GuestsView() {
               ) : (
                 <>
                   <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                    {selectedGuestProfile.isReservation && (
+                      <div className="col-span-2">
+                        <span className="text-slate-400 font-medium block">Allotted Room(s)</span>
+                        <span className="font-bold text-slate-900">
+                          {selectedGuestProfile.isMultiRoom
+                            ? `${selectedGuestProfile.totalRooms} Rooms: ${selectedGuestProfile.roomsWithCategoryLabel}`
+                            : `${selectedGuestProfile.room || 'Unassigned'} (${selectedGuestProfile.rawRes?.room_type || selectedGuestProfile.rawRes?.roomType || 'Standard Room'})`}
+                        </span>
+                      </div>
+                    )}
                     <div>
                       <span className="text-slate-400 font-medium block">Phone</span>
                       <span className="font-bold text-slate-900">{selectedGuestProfile.phone || '—'}</span>

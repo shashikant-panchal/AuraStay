@@ -1529,10 +1529,16 @@ export default function StayViewCalendar() {
                   {selectedBooking.id}
                 </span>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 font-medium">Allocated Room:</span>
-                <span className="font-bold text-slate-900">
-                  Room #{selectedBooking.roomNumber} ({selectedBooking.roomType})
+              <div className="flex justify-between items-center gap-3">
+                <span className="text-slate-500 font-medium shrink-0">Allotted Room(s):</span>
+                <span className="font-bold text-slate-900 text-right">
+                  {(() => {
+                    const matched = (reservations || []).find(r => r.id === selectedBooking.id) || selectedBooking.rawRes || selectedBooking;
+                    const gSum = summarizeBookingGroup(matched, reservations);
+                    return gSum.isMultiRoom
+                      ? `${gSum.totalRooms} Rooms: ${gSum.roomsWithCategoryLabel}`
+                      : `Room #${selectedBooking.roomNumber} (${selectedBooking.roomType})`;
+                  })()}
                 </span>
               </div>
               {(() => {

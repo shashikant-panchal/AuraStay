@@ -309,6 +309,9 @@ export default function BookingVoucher({
 
   const roomsCountDisplay = roomLineItems.length;
   const roomsDisplayList = roomLineItems.map(r => `#${r.roomNumber}`).join(', ');
+  const roomsWithTypeDisplay = roomLineItems
+    .map(r => `Room #${r.roomNumber} (${String(r.roomType || 'Standard').replace(/\s+ROOM$/i, '')})`)
+    .join(', ');
   const totalAdultsDisplay = roomLineItems.reduce((s, r) => s + (Number(r.adults) || 1), 0);
   const totalChildrenDisplay = roomLineItems.reduce((s, r) => s + (Number(r.children) || 0), 0);
   const distinctOccupants = Array.from(new Set(roomLineItems.map(r => r.guest).filter(Boolean)));
@@ -444,7 +447,7 @@ export default function BookingVoucher({
 
           <div class="box">
             <div class="box-title">Stay &amp; Room Summary (${roomsCountDisplay} ${roomsCountDisplay === 1 ? 'Room' : 'Rooms'})</div>
-            <div class="row"><span class="label">Rooms Allocated:</span><span class="val">${roomsCountDisplay} ${roomsCountDisplay === 1 ? 'Room' : 'Rooms'} (${escapeHtml(roomsDisplayList)})</span></div>
+            <div class="row"><span class="label">Allotted Rooms (${roomsCountDisplay}):</span><span class="val">${escapeHtml(roomsWithTypeDisplay)}</span></div>
             <div class="row"><span class="label">Room Categories:</span><span class="val">${escapeHtml(categorySummaryText)}</span></div>
             <div class="row"><span class="label">Occupancy &amp; Stay:</span><span class="val">${totalAdultsDisplay} Adults${totalChildrenDisplay ? `, ${totalChildrenDisplay} Children` : ''} • ${nights} ${nights === 1 ? 'Night' : 'Nights'}</span></div>
             <div class="row"><span class="label">Scheduled Check-In:</span><span class="val">${formatDateDDMMMYYYY(checkInRaw)} (12:00 PM)</span></div>
@@ -825,7 +828,7 @@ export default function BookingVoucher({
           </p>
           <div className="pt-1 flex flex-wrap items-center gap-x-5 gap-y-1">
             <p className="text-sm font-black text-slate-900">
-              Rooms Booked: <span className="font-black text-[#034a7f]">{roomsCountDisplay} ({roomsDisplayList})</span>
+              Allotted Rooms ({roomsCountDisplay}): <span className="font-black text-[#034a7f]">{roomsWithTypeDisplay}</span>
             </p>
             <p className="text-sm font-black text-slate-900">
               Nights: <span className="font-black">{nights}</span>
