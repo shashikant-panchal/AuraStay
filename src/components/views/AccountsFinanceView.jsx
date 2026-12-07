@@ -35,7 +35,8 @@ import {
   normalizeIsoDateOnly,
   getReservationAccountingDate,
   summarizeRevenueByMonth,
-  formatMonthLabel
+  formatMonthLabel,
+  normalizeBookingSite
 } from '../../utils/bookingHelpers';
 import { downloadCsvFile, openPrintableDocument } from '../../utils/exportPrintHelpers';
 import MonthlyRevenueBreakdownCard from '../common/MonthlyRevenueBreakdownCard';
@@ -63,6 +64,7 @@ export default function AccountsFinanceView() {
   const [activeTab, setActiveTab] = useState(() => resolveTab(contextActiveTab));
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sourceFilter, setSourceFilter] = useState('ALL');
   const [selectedMonth, setSelectedMonth] = useState('ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -71,7 +73,7 @@ export default function AccountsFinanceView() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, statusFilter, currentHotel?.id]);
+  }, [searchQuery, statusFilter, sourceFilter, currentHotel?.id]);
 
   useEffect(() => {
     if (contextActiveTab) {
@@ -147,6 +149,7 @@ export default function AccountsFinanceView() {
         due: Math.max(0, total - paid),
         paymentMode: paymentMode,
         source: r.source || 'Direct',
+        bookingSite: normalizeBookingSite(r.source),
         status: isSettled ? 'PAID' : (paid > 0 ? 'PARTIAL' : 'PENDING'),
         date: accountingIso || cIn || new Date().toLocaleDateString('en-GB'),
         isoDate: accountingIso,
@@ -157,6 +160,7 @@ export default function AccountsFinanceView() {
 
     const normalizedCustom = customInvoices.map(c => ({
       ...c,
+      bookingSite: normalizeBookingSite(c.source || 'Direct Invoice'),
       isoDate: normalizeIsoDateOnly(c.date)
     }));
 
@@ -165,7 +169,15 @@ export default function AccountsFinanceView() {
     );
   }, [reservations, customInvoices, dateBasis]);
 
-  // Apply Month & Custom Date Range Filters across Invoices & Expenses (0 extra API calls)
+  const availableBookingSites = useMemo(() => {
+    const set = new Set();
+    allInvoices.forEach(inv => {
+      if (inv.bookingSite) set.add(inv.bookingSite);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [allInvoices]);
+
+  // Apply Month, Date Range & Booking Site Filters across Invoices & Expenses (0 extra API calls)
   const matchesDateAndMonthFilter = (isoDateStr) => {
     const clean = normalizeIsoDateOnly(isoDateStr);
     if (selectedMonth && selectedMonth !== 'ALL') {
@@ -177,8 +189,13 @@ export default function AccountsFinanceView() {
   };
 
   const dateFilteredInvoices = useMemo(
-    () => allInvoices.filter(inv => matchesDateAndMonthFilter(inv.isoDate || inv.date)),
-    [allInvoices, selectedMonth, fromDate, toDate]
+    () =>
+      allInvoices.filter(
+        inv =>
+          matchesDateAndMonthFilter(inv.isoDate || inv.date) &&
+          (sourceFilter === 'ALL' || inv.bookingSite === sourceFilter)
+      ),
+    [allInvoices, selectedMonth, fromDate, toDate, sourceFilter]
   );
 
   const dateFilteredExpenses = useMemo(
@@ -497,9 +514,10 @@ export default function AccountsFinanceView() {
         dateBasis,
         selectedMonth,
         fromDate,
-        toDate
+        toDate,
+        bookingSite: sourceFilter
       }),
-    [reservations, dateBasis, selectedMonth, fromDate, toDate]
+    [reservations, dateBasis, selectedMonth, fromDate, toDate, sourceFilter]
   );
 
   const periodFilterLabel = useMemo(() => {
@@ -604,7 +622,8 @@ export default function AccountsFinanceView() {
       'Balance Due (INR)',
       'Payment Mode',
       'Status',
-      'Source'
+      'Booking Site',
+      'Raw Source'
     ];
     const rows = filteredInvoices.map((inv) => [
       inv.id,
@@ -624,6 +643,7 @@ export default function AccountsFinanceView() {
       Number(inv.due || 0).toFixed(2),
       inv.paymentMode || '',
       inv.status || '',
+      inv.bookingSite || 'Direct Booking',
       inv.source || ''
     ]);
     const res = downloadCsvFile(`${slug}-invoices-${dateStamp}.csv`, headers, rows);
@@ -641,7 +661,7 @@ export default function AccountsFinanceView() {
       hotelSubtext: `GSTIN: ${gstinDisplay}${currentHotel?.address ? ` • ${currentHotel.address}` : ''}`,
       metaPairs: [
         { label: 'Statement Period', value: periodFilterLabel },
-        { label: 'Date Basis', value: dateBasis === 'BOOKED_ON' ? 'Booking Created Date' : 'Stay Check-In Date' },
+        { label: 'Booking Site', value: sourceFilter === 'ALL' ? 'All Booking Sites' : sourceFilter },
         { label: 'Active Invoices', value: `${dateFilteredInvoices.length} Bills (Cancelled Excluded)` },
         { label: 'Cancelled Excluded', value: `${gstMonthlyReport.totals.cancelledCount} (₹${gstMonthlyReport.totals.cancelledAmount.toLocaleString('en-IN')})` }
       ],
@@ -914,7 +934,7 @@ export default function AccountsFinanceView() {
                   <MonthlyRevenueBreakdownCard
                     reservations={reservations}
                     title="Month-Wise Income & Cancelled Register"
-                    subtitle="Select any Month Name or From/To Dates below to filter Cash Book Invoices, Expenses, and 5% GST Reports"
+                    subtitle="Select any Month Name, Booking Site, or From/To Dates below to filter Cash Book Invoices, Expenses, and 5% GST Reports"
                     selectedMonth={selectedMonth}
                     onSelectMonth={(m) => { setSelectedMonth(m); setCurrentPage(1); }}
                     fromDate={fromDate}
@@ -923,6 +943,8 @@ export default function AccountsFinanceView() {
                     onToDateChange={(d) => { setToDate(d); setCurrentPage(1); }}
                     dateBasis={dateBasis}
                     onDateBasisChange={(b) => { setDateBasis(b); setCurrentPage(1); }}
+                    bookingSite={sourceFilter}
+                    onBookingSiteChange={(s) => { setSourceFilter(s); setCurrentPage(1); }}
                   />
 
                   {/* 3. Navigation Sub-Tabs */}
@@ -974,9 +996,9 @@ export default function AccountsFinanceView() {
                     {/* ========================================================================= */}
                     {activeTab === 'invoices' && (
                       <div className="space-y-4">
-                        <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-2xs">
-                          <div className="flex items-center space-x-2 w-full sm:w-auto">
-                            <div className="relative flex-1 sm:w-64">
+                        <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs">
+                          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                            <div className="relative flex-1 min-w-[200px] sm:w-60">
                               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                               <input
                                 type="text"
@@ -990,17 +1012,40 @@ export default function AccountsFinanceView() {
                             <select
                               value={statusFilter}
                               onChange={(e) => setStatusFilter(e.target.value)}
-                              className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 outline-none"
+                              className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 outline-none cursor-pointer"
+                              title="Filter by Payment Status"
                             >
                               <option value="ALL">All Payments</option>
                               <option value="PAID">Settled (Paid)</option>
                               <option value="PENDING">Pending (Due)</option>
                               <option value="PARTIAL">Partial</option>
                             </select>
+
+                            <select
+                              value={sourceFilter}
+                              onChange={(e) => setSourceFilter(e.target.value)}
+                              className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 outline-none cursor-pointer"
+                              title="Filter by Booking Site / Channel"
+                            >
+                              <option value="ALL">All Booking Sites ({availableBookingSites.length})</option>
+                              {availableBookingSites.map((site) => (
+                                <option key={site} value={site}>
+                                  {site}
+                                </option>
+                              ))}
+                            </select>
                           </div>
 
-                          <div className="text-xs font-semibold text-slate-500">
-                            Showing {filteredInvoices.length} of {dateFilteredInvoices.length} active invoices (Cancelled excluded)
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500">
+                            <span>
+                              Showing {filteredInvoices.length} of {dateFilteredInvoices.length} active invoices
+                              {sourceFilter !== 'ALL' ? ` • Site: ${sourceFilter}` : ''}
+                            </span>
+                            {filteredInvoices.length > 0 && (
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[11px]">
+                                ₹{filteredInvoices.reduce((s, i) => s + (i.total || 0), 0).toLocaleString('en-IN')}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -1054,7 +1099,16 @@ export default function AccountsFinanceView() {
                                         {inv.clientName}
                                         {inv.room && <span className="block text-[10px] text-sky-700 font-normal">Room {inv.room}</span>}
                                       </td>
-                                      <td className="py-3.5 px-4 text-slate-600">{inv.category}</td>
+                                      <td className="py-3.5 px-4 text-slate-600">
+                                        <span>{inv.category}</span>
+                                        {inv.bookingSite && (
+                                          <span className="mt-0.5 block">
+                                            <span className="inline-block px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9.5px] font-bold">
+                                              {inv.bookingSite}
+                                            </span>
+                                          </span>
+                                        )}
+                                      </td>
                                       <td className="py-3.5 px-4 font-mono text-slate-500">{inv.sacCode || '9963'}</td>
                                       <td className="py-3.5 px-4 font-mono text-slate-800">₹{inv.subtotal.toLocaleString()}</td>
                                       <td className="py-3.5 px-4 font-mono text-slate-500">₹{inv.cgst.toLocaleString()}</td>

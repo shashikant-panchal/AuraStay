@@ -26,12 +26,15 @@ export default function MonthlyRevenueBreakdownCard({
   toDate: controlledToDate,
   onToDateChange,
   dateBasis: controlledDateBasis,
-  onDateBasisChange
+  onDateBasisChange,
+  bookingSite: controlledBookingSite,
+  onBookingSiteChange
 }) {
   const [internalMonth, setInternalMonth] = useState('ALL');
   const [internalFromDate, setInternalFromDate] = useState('');
   const [internalToDate, setInternalToDate] = useState('');
   const [internalDateBasis, setInternalDateBasis] = useState('CHECK_IN');
+  const [internalBookingSite, setInternalBookingSite] = useState('ALL');
   const [showCancelledTable, setShowCancelledTable] = useState(false);
 
   const selectedMonth = controlledMonth !== undefined ? controlledMonth : internalMonth;
@@ -46,23 +49,29 @@ export default function MonthlyRevenueBreakdownCard({
   const dateBasis = controlledDateBasis !== undefined ? controlledDateBasis : internalDateBasis;
   const setDateBasis = onDateBasisChange || setInternalDateBasis;
 
+  const bookingSite = controlledBookingSite !== undefined ? controlledBookingSite : internalBookingSite;
+  const setBookingSite = onBookingSiteChange || setInternalBookingSite;
+
   const report = useMemo(
     () =>
       summarizeRevenueByMonth(reservations, {
         dateBasis,
         selectedMonth,
         fromDate,
-        toDate
+        toDate,
+        bookingSite
       }),
-    [reservations, dateBasis, selectedMonth, fromDate, toDate]
+    [reservations, dateBasis, selectedMonth, fromDate, toDate, bookingSite]
   );
 
-  const hasActiveFilter = selectedMonth !== 'ALL' || Boolean(fromDate) || Boolean(toDate);
+  const hasActiveFilter =
+    selectedMonth !== 'ALL' || Boolean(fromDate) || Boolean(toDate) || bookingSite !== 'ALL';
 
   const resetFilters = () => {
     setSelectedMonth('ALL');
     setFromDate('');
     setToDate('');
+    setBookingSite('ALL');
   };
 
   const handleExportMonthlyCsv = () => {
@@ -204,6 +213,23 @@ export default function MonthlyRevenueBreakdownCard({
             >
               Booked Date
             </button>
+          </div>
+
+          {/* Booking Site Filter Dropdown */}
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+            <select
+              value={bookingSite}
+              onChange={(e) => setBookingSite(e.target.value)}
+              className="bg-transparent font-bold text-slate-800 text-xs outline-none cursor-pointer"
+              title="Filter by Booking Site / Channel"
+            >
+              <option value="ALL">All Booking Sites ({report.availableSites.length})</option>
+              {report.availableSites.map((site) => (
+                <option key={site} value={site}>
+                  {site}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Month Filter Dropdown */}

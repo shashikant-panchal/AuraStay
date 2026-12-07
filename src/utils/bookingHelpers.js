@@ -412,18 +412,46 @@ export function calculateGst5Breakdown(amount, { taxInclusive = true } = {}) {
 }
 
 /**
+ * Normalize raw booking source/channel strings into clean Booking Site names
+ * (e.g. 'Expedia Affiliate Network (Aiosell Channel Manager)' -> 'Expedia').
+ */
+export function normalizeBookingSite(rawSource) {
+  const s = String(rawSource || '').trim();
+  if (!s) return 'Direct Booking';
+  const low = s.toLowerCase();
+  if (low.includes('booking.com') || low.includes('bookingcom')) return 'Booking.com';
+  if (low.includes('expedia') || low.includes('hotels.com')) return 'Expedia';
+  if (low.includes('airbnb')) return 'Airbnb';
+  if (low.includes('agoda')) return 'Agoda';
+  if (low.includes('makemytrip') || low.includes('mmt')) return 'MakeMyTrip';
+  if (low.includes('goibibo')) return 'Goibibo';
+  if (low.includes('easemytrip')) return 'EaseMyTrip';
+  if (low.includes('cleartrip')) return 'Cleartrip';
+  if (low.includes('yatra')) return 'Yatra';
+  if (low.includes('booking engine') || low.includes('website')) return 'Booking Engine';
+  if (low.includes('walk-in') || low.includes('walkin')) return 'Direct Walk-In';
+  if (low.includes('front desk') || low === 'direct' || low.includes('direct booking') || low === 'manual') {
+    return 'Direct Booking';
+  }
+  const stripped = s.replace(/\s*\(Aiosell[^)]*\)\s*/gi, '').trim();
+  if (!stripped) return 'Other OTA';
+  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+}
+
+/**
  * Summarize reservation revenue month-wise strictly from cached reservations (0 extra API calls).
  * - Excludes CANCELLED / NO_SHOW bookings from active income/revenue
  * - Tracks cancelled count & cancelled amount separately per month and in totals
- * - Supports month filter ('YYYY-MM' | 'ALL') and From/To date-range filters
+ * - Supports month filter ('YYYY-MM' | 'ALL'), From/To date-range filters, and Booking Site filter
  */
 export function summarizeRevenueByMonth(
   reservations = [],
-  { dateBasis = 'CHECK_IN', selectedMonth = 'ALL', fromDate = '', toDate = '' } = {}
+  { dateBasis = 'CHECK_IN', selectedMonth = 'ALL', fromDate = '', toDate = '', bookingSite = 'ALL' } = {}
 ) {
   const list = Array.isArray(reservations) ? reservations : [];
   const allMonthMap = new Map();
   const filteredMonthMap = new Map();
+  const siteSet = new Set();
   const activeBookings = [];
   const cancelledBookings = [];
 
@@ -450,6 +478,8 @@ export function summarizeRevenueByMonth(
 
   list.forEach((res) => {
     if (!res) return;
+    const siteName = normalizeBookingSite(res.source);
+    siteSet.add(siteName);
     const dateKey = getReservationAccountingDate(res, dateBasis);
     const monthKey = dateKey ? dateKey.slice(0, 7) : 'Unknown';
     if (monthKey !== 'Unknown') {
@@ -469,8 +499,9 @@ export function summarizeRevenueByMonth(
     const nights = Math.max(1, Number(res.nights) || 1);
     const cancelled = isCancelledReservation(res);
     const active = !cancelled && isActiveRevenueReservation(res);
+    const matchesSite = !bookingSite || bookingSite === 'ALL' || siteName === bookingSite;
 
-    if (monthKey !== 'Unknown') {
+    if (monthKey !== 'Unknown' && matchesSite) {
       const allB = ensureBucket(allMonthMap, monthKey);
       if (active) {
         allB.activeCount += 1;
@@ -493,7 +524,7 @@ export function summarizeRevenueByMonth(
     const matchesFrom = !fromDate || (dateKey && dateKey >= fromDate);
     const matchesTo = !toDate || (dateKey && dateKey <= toDate);
 
-    if (!matchesMonth || !matchesFrom || !matchesTo) return;
+    if (!matchesSite || !matchesMonth || !matchesFrom || !matchesTo) return;
 
     const bucket = ensureBucket(filteredMonthMap, monthKey);
     if (active) {
@@ -569,8 +600,11 @@ export function summarizeRevenueByMonth(
   activeBookings.sort((a, b) => (b.accountingDate || '').localeCompare(a.accountingDate || ''));
   cancelledBookings.sort((a, b) => (b.accountingDate || '').localeCompare(a.accountingDate || ''));
 
+  const availableSites = Array.from(siteSet).sort((a, b) => a.localeCompare(b));
+
   return {
     availableMonths,
+    availableSites,
     monthlyBreakdown,
     activeBookings,
     cancelledBookings,
