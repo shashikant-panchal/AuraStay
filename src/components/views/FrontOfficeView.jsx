@@ -10,6 +10,7 @@ import CollectPaymentModal from '../modals/CollectPaymentModal';
 import { compareCategoryNames } from '../../utils/roomSort';
 import { getLocalTodayStr, resolveRoomTodayState } from '../../utils/roomState';
 import { isActiveRevenueReservation, isBookingComSource, isCheckedOutStatus, summarizeBookingGroup } from '../../utils/bookingHelpers';
+import { downloadCsvFile } from '../../utils/exportPrintHelpers';
 import {
   Building2,
   Home,
@@ -138,7 +139,19 @@ export default function FrontOfficeView() {
   }, [reservations]);
 
   const handleDownloadReport = () => {
-    showNotification('Generating Accommodation Operations Report (CSV / PDF)...');
+    const headers = ['Reservation ID', 'Guest Name', 'Rooms', 'Schedule / Arrival', 'Amount (INR)', 'Status', 'Phone', 'KYC Status'];
+    const rows = arrivals.map((a) => [
+      a.id,
+      a.guest || '',
+      a.roomDisplay || a.room || '',
+      a.time || '',
+      Number(a.amount || 0).toFixed(2),
+      a.status || '',
+      a.phone || '',
+      a.idProof || ''
+    ]);
+    const res = downloadCsvFile(`front-office-arrivals-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    showNotification(`Exported ${res.rowCount} arrival record(s) to ${res.filename}.`);
   };
 
   const frontDeskActions = [

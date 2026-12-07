@@ -20,7 +20,8 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import BookingVoucher from '../common/BookingVoucher';
-import { isActiveRevenueReservation } from '../../utils/bookingHelpers';
+import { isActiveRevenueReservation, calculateGst5Breakdown } from '../../utils/bookingHelpers';
+import { downloadCsvFile, openPrintableDocument } from '../../utils/exportPrintHelpers';
 
 export default function DetailedReportView({
   report,
@@ -239,6 +240,19 @@ export default function DetailedReportView({
           { metric: 'Statutory Local Police Log', value: 'Cloud Sync Active', status: 'Compliance Passed' }
         ];
 
+      case 'gst-report': {
+        const activeRevTotal = reservations
+          .filter(isActiveRevenueReservation)
+          .reduce((s, r) => s + (Number(r.amount) || Number(r.price) || 0), 0);
+        const gst5 = calculateGst5Breakdown(activeRevTotal, { taxInclusive: true });
+        return [
+          { metric: 'Total Taxable Room Revenue (Excl. Cancelled)', value: `₹${gst5.taxable.toLocaleString('en-IN')}`, status: 'Taxable' },
+          { metric: 'CGST Collected (2.5%)', value: `₹${gst5.cgst.toLocaleString('en-IN')}`, status: 'Accrued' },
+          { metric: 'SGST Collected (2.5%)', value: `₹${gst5.sgst.toLocaleString('en-IN')}`, status: 'Accrued' },
+          { metric: 'Total GST Liability (GSTR-1 @ 5%)', value: `₹${gst5.totalGst.toLocaleString('en-IN')}`, status: 'Ready to File' }
+        ];
+      }
+
       default:
         return report.data || [
           { metric: 'Active Operational Units', value: `${totalRooms} Units`, status: 'Optimal' },
@@ -248,53 +262,87 @@ export default function DetailedReportView({
     }
   }, [report.id, report.data, rooms, reservations, actualGuestsCount]);
 
-  // Handle Export to Excel (CSV)
+  // Handle Export to Excel (CSV) via Blob (supports #, %, quotes, ₹ safely)
   const handleExportToExcel = () => {
-    let csvRows = [];
+    const filename = `${report.title.replace(/[\s/]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
+    let headers = [];
+    let rows = [];
+
     if (report.id === 'guest-in-house') {
-      csvRows.push(['ROOM', 'NAME', 'RESERVATION #', 'PHONE', 'EMAIL', 'CITY', 'COUNTRY', 'VIP', 'ORGANISATION']);
+      headers = ['ROOM', 'NAME', 'RESERVATION #', 'PHONE', 'EMAIL', 'CITY', 'COUNTRY', 'VIP', 'ORGANISATION'];
       groupedByRoom.forEach(([roomNum, guestList]) => {
         guestList.forEach(g => {
           if (!g.isAddAction) {
-            csvRows.push([
+            rows.push([
               roomNum,
-              `"${String(g.name || '').replace(/"/g, '""')}"`,
-              g.reservationNo,
-              `"${g.phone || ''}"`,
-              `"${g.email || ''}"`,
-              `"${g.city || ''}"`,
-              `"${g.country || ''}"`,
+              g.name || '',
+              g.reservationNo || '',
+              g.phone || '',
+              g.email || '',
+              g.city || '',
+              g.country || '',
               g.isVip ? 'YES' : 'NO',
-              `"${String(g.organisation || '').replace(/"/g, '""')}"`
+              g.organisation || ''
             ]);
           }
         });
       });
     } else {
-      csvRows.push(['METRIC', 'VALUE', 'STATUS']);
-      liveReportRows.forEach(row => {
-        csvRows.push([`"${row.metric}"`, `"${row.value}"`, `"${row.status}"`]);
-      });
+      headers = ['METRIC', 'VALUE', 'STATUS'];
+      rows = liveReportRows.map(row => [row.metric, row.value, row.status]);
     }
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + csvRows.map(e => e.join(',')).join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    const filename = `${report.title.replace(/[\s/]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
+    const res = downloadCsvFile(filename, headers, rows);
     if (showNotification) {
-      showNotification(`Exported ${filename} successfully.`);
+      showNotification(`Exported ${res.rowCount} row(s) to ${res.filename}.`);
     }
   };
 
-  // Handle Print
+  // Handle Print (uses dedicated styled print window so SPA print CSS never blanks out)
   const handlePrint = () => {
-    window.print();
+    if (report.id === 'guest-in-house') {
+      const guestRows = [];
+      groupedByRoom.forEach(([roomNum, guestList]) => {
+        guestList.forEach(g => {
+          if (!g.isAddAction) {
+            guestRows.push([
+              roomNum,
+              g.name || '',
+              g.reservationNo || '',
+              g.phone || '',
+              g.city || '',
+              g.country || 'India',
+              g.organisation || '—'
+            ]);
+          }
+        });
+      });
+      openPrintableDocument({
+        title: report.title,
+        subtitle: report.subtitle || 'In-House Guest Register',
+        sections: [
+          {
+            title: `In-House Guests (${guestRows.length})`,
+            headers: ['Room #', 'Guest Name', 'Reservation #', 'Phone', 'City', 'Country', 'Organisation'],
+            rows: guestRows
+          }
+        ]
+      });
+      return;
+    }
+
+    openPrintableDocument({
+      title: report.title,
+      subtitle: report.subtitle || report.overview || 'Live Hotel Report',
+      sections: [
+        {
+          title: `${report.title} Summary`,
+          headers: ['Metric', 'Value', 'Status'],
+          align: ['left', 'right', 'center'],
+          rows: liveReportRows.map(row => [row.metric, row.value, row.status])
+        }
+      ]
+    });
   };
 
   // Open Add Guest Modal

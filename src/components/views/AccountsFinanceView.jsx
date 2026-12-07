@@ -23,11 +23,21 @@ import {
   HelpCircle,
   ShieldCheck,
   Check,
-  Percent
+  Percent,
+  Download
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { cachedQuery, invalidateCache } from '../../lib/queryCache';
-import { isActiveRevenueReservation, isBookingComSource, calculateGst5Breakdown, normalizeIsoDateOnly, getReservationAccountingDate } from '../../utils/bookingHelpers';
+import {
+  isActiveRevenueReservation,
+  isBookingComSource,
+  calculateGst5Breakdown,
+  normalizeIsoDateOnly,
+  getReservationAccountingDate,
+  summarizeRevenueByMonth,
+  formatMonthLabel
+} from '../../utils/bookingHelpers';
+import { downloadCsvFile, openPrintableDocument } from '../../utils/exportPrintHelpers';
 import MonthlyRevenueBreakdownCard from '../common/MonthlyRevenueBreakdownCard';
 
 const INVOICE_PAGE_SIZE = 25;
@@ -481,6 +491,293 @@ export default function AccountsFinanceView() {
     return filteredInvoices.slice(start, start + INVOICE_PAGE_SIZE);
   }, [filteredInvoices, safePage]);
 
+  const gstMonthlyReport = useMemo(
+    () =>
+      summarizeRevenueByMonth(reservations, {
+        dateBasis,
+        selectedMonth,
+        fromDate,
+        toDate
+      }),
+    [reservations, dateBasis, selectedMonth, fromDate, toDate]
+  );
+
+  const periodFilterLabel = useMemo(() => {
+    const parts = [];
+    if (selectedMonth && selectedMonth !== 'ALL') {
+      parts.push(formatMonthLabel(selectedMonth));
+    } else {
+      parts.push('All Months');
+    }
+    if (fromDate || toDate) {
+      parts.push(`Dates: ${fromDate || 'Start'} → ${toDate || 'Present'}`);
+    }
+    return parts.join(' • ');
+  }, [selectedMonth, fromDate, toDate]);
+
+  const handleExportCsv = (mode = activeTab) => {
+    const slug = (currentHotel?.slug || currentHotel?.name || 'hotel')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    if (mode === 'expenses') {
+      const headers = ['Voucher ID', 'Disbursement Date', 'Payee / Vendor', 'Expense Head', 'Payment Mode', 'Status', 'Amount Paid (INR)'];
+      const rows = dateFilteredExpenses.map((e) => [
+        e.id,
+        normalizeIsoDateOnly(e.isoDate || e.date) || e.date,
+        e.payee,
+        e.category,
+        e.mode,
+        e.status || 'PAID',
+        Number(e.amount || 0).toFixed(2)
+      ]);
+      const res = downloadCsvFile(`${slug}-expenses-${dateStamp}.csv`, headers, rows);
+      showNotification(`Exported ${res.rowCount} expense record(s) to ${res.filename}.`);
+      return;
+    }
+
+    if (mode === 'tax-reports') {
+      const headers = [
+        'Month Name',
+        'Active Bookings',
+        'Room Nights',
+        'Successful Income Excl. Cancelled (INR)',
+        'Collected (INR)',
+        'Pending Due (INR)',
+        'Taxable Turnover (INR)',
+        'CGST 2.5% (INR)',
+        'SGST 2.5% (INR)',
+        'Total GST 5% (INR)',
+        'Cancelled Bookings',
+        'Cancelled Amount Excluded (INR)'
+      ];
+      const rows = gstMonthlyReport.monthlyBreakdown.map((m) => [
+        m.monthName,
+        m.activeCount,
+        m.activeNights,
+        m.grossRevenue.toFixed(2),
+        m.collectedAmount.toFixed(2),
+        m.pendingAmount.toFixed(2),
+        m.taxableTurnover.toFixed(2),
+        m.cgst25.toFixed(2),
+        m.sgst25.toFixed(2),
+        m.gst5Amount.toFixed(2),
+        m.cancelledCount,
+        m.cancelledAmount.toFixed(2)
+      ]);
+      rows.push([
+        'TOTAL (FILTERED PERIOD)',
+        gstMonthlyReport.totals.activeCount,
+        gstMonthlyReport.totals.activeNights,
+        gstMonthlyReport.totals.grossRevenue.toFixed(2),
+        gstMonthlyReport.totals.collectedAmount.toFixed(2),
+        gstMonthlyReport.totals.pendingAmount.toFixed(2),
+        gstMonthlyReport.totals.taxableTurnover.toFixed(2),
+        gstMonthlyReport.totals.cgst25.toFixed(2),
+        gstMonthlyReport.totals.sgst25.toFixed(2),
+        gstMonthlyReport.totals.gst5Amount.toFixed(2),
+        gstMonthlyReport.totals.cancelledCount,
+        gstMonthlyReport.totals.cancelledAmount.toFixed(2)
+      ]);
+      const res = downloadCsvFile(`${slug}-gst-monthly-statement-${dateStamp}.csv`, headers, rows);
+      showNotification(`Exported GST Tax Statement CSV (${res.filename}).`);
+      return;
+    }
+
+    // Default: Export filtered Cash Book & Tax Invoices (strictly active/non-cancelled)
+    const headers = [
+      'Invoice ID',
+      'Date',
+      'Booked Date',
+      'Stay Dates',
+      'Guest / Client',
+      'Phone',
+      'Room',
+      'Category',
+      'SAC Code',
+      'Taxable Subtotal (INR)',
+      'CGST 2.5% (INR)',
+      'SGST 2.5% (INR)',
+      'Total Amount (INR)',
+      'Paid (INR)',
+      'Balance Due (INR)',
+      'Payment Mode',
+      'Status',
+      'Source'
+    ];
+    const rows = filteredInvoices.map((inv) => [
+      inv.id,
+      inv.isoDate || inv.date || '',
+      inv.bookedDate || '',
+      inv.stayRange || '',
+      inv.clientName || '',
+      inv.clientPhone || '',
+      inv.room || '',
+      inv.category || '',
+      inv.sacCode || '9963',
+      Number(inv.subtotal || 0).toFixed(2),
+      Number(inv.cgst || 0).toFixed(2),
+      Number(inv.sgst || 0).toFixed(2),
+      Number(inv.total || 0).toFixed(2),
+      Number(inv.paid || 0).toFixed(2),
+      Number(inv.due || 0).toFixed(2),
+      inv.paymentMode || '',
+      inv.status || '',
+      inv.source || ''
+    ]);
+    const res = downloadCsvFile(`${slug}-invoices-${dateStamp}.csv`, headers, rows);
+    showNotification(`Exported ${res.rowCount} invoice(s) to ${res.filename}.`);
+  };
+
+  const handlePrintOfficialTaxStatement = () => {
+    const hotelDisplay = currentHotel?.name || 'Hotel Property';
+    const gstinDisplay = currentHotel?.gstin || '29AAACH7409R1ZZ';
+
+    openPrintableDocument({
+      title: 'Official GST Tax Statement',
+      subtitle: 'GSTR-1 & GSTR-3B Compliance Report (5% Unified GST)',
+      hotelName: hotelDisplay,
+      hotelSubtext: `GSTIN: ${gstinDisplay}${currentHotel?.address ? ` • ${currentHotel.address}` : ''}`,
+      metaPairs: [
+        { label: 'Statement Period', value: periodFilterLabel },
+        { label: 'Date Basis', value: dateBasis === 'BOOKED_ON' ? 'Booking Created Date' : 'Stay Check-In Date' },
+        { label: 'Active Invoices', value: `${dateFilteredInvoices.length} Bills (Cancelled Excluded)` },
+        { label: 'Cancelled Excluded', value: `${gstMonthlyReport.totals.cancelledCount} (₹${gstMonthlyReport.totals.cancelledAmount.toLocaleString('en-IN')})` }
+      ],
+      kpis: [
+        { label: 'Total Revenue Billed', value: `₹${totalBilled.toLocaleString('en-IN')}`, sub: 'Successful bookings + custom bills' },
+        { label: 'Collections Received', value: `₹${totalCollected.toLocaleString('en-IN')}`, sub: `Due: ₹${totalReceivables.toLocaleString('en-IN')}` },
+        { label: 'Total Output GST (5%)', value: `₹${gstBreakdown.totalOutputGst.toLocaleString('en-IN')}`, sub: `ITC Offset: ₹${gstBreakdown.inputTaxCredit.toLocaleString('en-IN')}` },
+        { label: 'Net GST Payable', value: `₹${gstBreakdown.netGstPayable.toLocaleString('en-IN')}`, sub: 'CGST 2.5% + SGST 2.5%' }
+      ],
+      sections: [
+        {
+          title: '1. SAC Master Tax Summary (5% GST = 2.5% CGST + 2.5% SGST)',
+          note: 'Standardized SAC rate schedule',
+          headers: ['SAC Code & Head', 'GST Rate', 'Taxable Turnover', 'CGST (2.5%)', 'SGST (2.5%)', 'Total Output Tax'],
+          align: ['left', 'center', 'right', 'right', 'right', 'right'],
+          rows: [
+            [
+              'SAC 9963: Hotel Room Stays',
+              '5%',
+              `₹${gstBreakdown.roomTaxable.toLocaleString('en-IN')}`,
+              `₹${gstBreakdown.roomCGST.toLocaleString('en-IN')}`,
+              `₹${gstBreakdown.roomSGST.toLocaleString('en-IN')}`,
+              `₹${(gstBreakdown.roomCGST + gstBreakdown.roomSGST).toLocaleString('en-IN')}`
+            ],
+            [
+              'SAC 996331: Restaurant & F&B',
+              '5%',
+              `₹${gstBreakdown.fnbTaxable.toLocaleString('en-IN')}`,
+              `₹${gstBreakdown.fnbCGST.toLocaleString('en-IN')}`,
+              `₹${gstBreakdown.fnbSGST.toLocaleString('en-IN')}`,
+              `₹${(gstBreakdown.fnbCGST + gstBreakdown.fnbSGST).toLocaleString('en-IN')}`
+            ],
+            [
+              'SAC 9985: Banquets & Events',
+              '5%',
+              `₹${gstBreakdown.banquetTaxable.toLocaleString('en-IN')}`,
+              `₹${gstBreakdown.banquetCGST.toLocaleString('en-IN')}`,
+              `₹${gstBreakdown.banquetSGST.toLocaleString('en-IN')}`,
+              `₹${(gstBreakdown.banquetCGST + gstBreakdown.banquetSGST).toLocaleString('en-IN')}`
+            ]
+          ]
+        },
+        {
+          title: '2. Month-Wise Income (Excl. Cancelled) & Cancelled Summary',
+          note: 'Accrued income strictly excludes cancelled & no-show bookings',
+          headers: ['Month Name', 'Bookings', 'Nights', 'Income (Excl. Canc.)', 'Collected', '5% GST', 'Cancelled (Excluded)'],
+          align: ['left', 'center', 'center', 'right', 'right', 'right', 'right'],
+          rows: gstMonthlyReport.monthlyBreakdown.map((m) => [
+            m.monthName,
+            m.activeCount,
+            m.activeNights,
+            `₹${m.grossRevenue.toLocaleString('en-IN')}`,
+            `₹${m.collectedAmount.toLocaleString('en-IN')}`,
+            `₹${m.gst5Amount.toLocaleString('en-IN')}`,
+            `${m.cancelledCount} (₹${m.cancelledAmount.toLocaleString('en-IN')})`
+          ])
+        },
+        {
+          title: '3. Itemized Active Tax Invoices',
+          note: `${dateFilteredInvoices.length} active record(s)`,
+          headers: ['Invoice #', 'Date / Stay', 'Guest / Client', 'Particulars (SAC)', 'Taxable', 'CGST 2.5%', 'SGST 2.5%', 'Total', 'Status'],
+          align: ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'right', 'center'],
+          rows: dateFilteredInvoices.map((inv) => [
+            inv.id,
+            inv.stayRange ? `${inv.isoDate || inv.date} (${inv.stayRange})` : inv.isoDate || inv.date,
+            `${inv.clientName}${inv.room ? ` (R${inv.room})` : ''}`,
+            `${inv.category} (${inv.sacCode || '9963'})`,
+            `₹${Number(inv.subtotal || 0).toLocaleString('en-IN')}`,
+            `₹${Number(inv.cgst || 0).toLocaleString('en-IN')}`,
+            `₹${Number(inv.sgst || 0).toLocaleString('en-IN')}`,
+            `₹${Number(inv.total || 0).toLocaleString('en-IN')}`,
+            inv.status
+          ])
+        },
+        ...(dateFilteredExpenses.length > 0
+          ? [
+              {
+                title: '4. Recorded Expense Vouchers (ITC Basis)',
+                note: `${dateFilteredExpenses.length} voucher(s)`,
+                headers: ['Voucher #', 'Date', 'Payee', 'Head', 'Mode', 'Amount Paid'],
+                align: ['left', 'left', 'left', 'left', 'center', 'right'],
+                rows: dateFilteredExpenses.map((e) => [
+                  e.id,
+                  e.date,
+                  e.payee,
+                  e.category,
+                  e.mode,
+                  `₹${Number(e.amount || 0).toLocaleString('en-IN')}`
+                ])
+              }
+            ]
+          : [])
+      ]
+    });
+  };
+
+  const handlePrintSingleTaxInvoice = (inv) => {
+    if (!inv) return;
+    openPrintableDocument({
+      title: `Tax Invoice #${inv.id}`,
+      subtitle: 'Official GST Invoice / Guest Folio Copy (5% GST)',
+      hotelName: currentHotel?.name || 'Hotel Property',
+      hotelSubtext: `GSTIN: ${currentHotel?.gstin || '29AAACH7409R1ZZ'}`,
+      metaPairs: [
+        { label: 'Billed To', value: inv.clientName || 'Valued Guest' },
+        { label: 'Contact', value: inv.clientPhone || '—' },
+        { label: 'Invoice Date', value: inv.isoDate || inv.date || '—' },
+        { label: 'Stay / Room', value: inv.stayRange ? `${inv.stayRange}${inv.room ? ` • R${inv.room}` : ''}` : inv.room ? `Room ${inv.room}` : 'Direct Bill' }
+      ],
+      kpis: [
+        { label: 'Taxable Value', value: `₹${Number(inv.subtotal || 0).toLocaleString('en-IN')}` },
+        { label: 'CGST @ 2.5%', value: `₹${Number(inv.cgst || 0).toLocaleString('en-IN')}` },
+        { label: 'SGST @ 2.5%', value: `₹${Number(inv.sgst || 0).toLocaleString('en-IN')}` },
+        { label: 'Total Payable', value: `₹${Number(inv.total || 0).toLocaleString('en-IN')}`, sub: `Paid (${inv.paymentMode || 'UPI'}): ₹${Number(inv.paid || 0).toLocaleString('en-IN')}` }
+      ],
+      sections: [
+        {
+          title: 'Invoice Particulars Breakdown',
+          headers: ['SAC Code', 'Particulars / Description', 'Taxable Subtotal', 'CGST (2.5%)', 'SGST (2.5%)', 'Invoice Total', 'Status'],
+          align: ['center', 'left', 'right', 'right', 'right', 'right', 'center'],
+          rows: [
+            [
+              inv.sacCode || '9963',
+              inv.category || 'Room Stay Accommodation',
+              `₹${Number(inv.subtotal || 0).toLocaleString('en-IN')}`,
+              `₹${Number(inv.cgst || 0).toLocaleString('en-IN')}`,
+              `₹${Number(inv.sgst || 0).toLocaleString('en-IN')}`,
+              `₹${Number(inv.total || 0).toLocaleString('en-IN')}`,
+              inv.status || 'PAID'
+            ]
+          ]
+        }
+      ]
+    });
+  };
+
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
 
@@ -522,13 +819,23 @@ export default function AccountsFinanceView() {
                   </button>
                 )}
 
+                <button
+                  type="button"
+                  onClick={() => handleExportCsv(activeTab)}
+                  className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 font-bold text-xs flex items-center space-x-2 transition shadow-sm cursor-pointer"
+                  title="Download CSV for current tab / filtered period"
+                >
+                  <Download className="w-4 h-4 text-emerald-300" />
+                  <span>Export CSV</span>
+                </button>
+
                 {activeTab === 'tax-reports' && (
                   <button
-                    onClick={() => window.print()}
+                    onClick={handlePrintOfficialTaxStatement}
                     className="h-10 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center space-x-2 transition shadow-sm cursor-pointer"
                   >
                     <Printer className="w-4 h-4" />
-                    <span>Export GST Statement</span>
+                    <span>Print Official Tax Statement</span>
                   </button>
                 )}
               </div>
@@ -1008,13 +1315,24 @@ export default function AccountsFinanceView() {
                               <span className="font-bold text-emerald-950 block">Input Tax Credit (ITC) Offset</span>
                               <span className="text-emerald-800">5% GST credit claimed from vendor expenses and laundry invoices: ₹{gstBreakdown.inputTaxCredit.toLocaleString()}</span>
                             </div>
-                            <button
-                              onClick={() => window.print()}
-                              className="px-4 py-2 bg-[#204231] hover:bg-[#173024] text-white rounded-xl font-bold flex items-center space-x-1.5 transition cursor-pointer"
-                            >
-                              <Printer className="w-4 h-4" />
-                              <span>Print Official Tax Statement</span>
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleExportCsv('tax-reports')}
+                                className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl font-bold flex items-center space-x-1.5 transition cursor-pointer"
+                              >
+                                <Download className="w-4 h-4 text-emerald-700" />
+                                <span>Export GST CSV</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handlePrintOfficialTaxStatement}
+                                className="px-4 py-2 bg-[#204231] hover:bg-[#173024] text-white rounded-xl font-bold flex items-center space-x-1.5 transition cursor-pointer"
+                              >
+                                <Printer className="w-4 h-4" />
+                                <span>Print Official Tax Statement</span>
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -1300,7 +1618,8 @@ export default function AccountsFinanceView() {
 
                           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
-                              onClick={() => window.print()}
+                              type="button"
+                              onClick={() => handlePrintSingleTaxInvoice(selectedInvoiceForPrint)}
                               className="px-4 py-2 bg-[#204231] hover:bg-[#173024] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 transition shadow-sm cursor-pointer"
                             >
                               <Printer className="w-4 h-4" />

@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useDashboard } from '../../context/DashboardContext';
+import { downloadCsvFile } from '../../utils/exportPrintHelpers';
 import {
   FileText,
   Search,
@@ -24,36 +25,89 @@ import {
 const INITIAL_LOGS = [];
 
 export default function AuditLogsView() {
-  const { navigateTo, showNotification } = useDashboard();
+  const { navigateTo, showNotification, reservations = [], currentHotel = {} } = useDashboard();
 
-  const [logs, setLogs] = useState(INITIAL_LOGS);
+  const [logs] = useState(INITIAL_LOGS);
   const [searchTerm, setSearchTerm] = useState('');
   const [channelFilter, setChannelFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [selectedPayloadLog, setSelectedPayloadLog] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
+  const liveDerivedLogs = useMemo(() => {
+    const derived = (reservations || []).slice(0, 200).map((r) => {
+      const src = String(r.source || 'Direct');
+      const srcLower = src.toLowerCase();
+      let chName = 'Direct PMS';
+      let chColor = 'bg-slate-600';
+      if (srcLower.includes('booking.com')) { chName = 'Booking.com'; chColor = 'bg-blue-600'; }
+      else if (srcLower.includes('expedia')) { chName = 'Expedia'; chColor = 'bg-amber-600'; }
+      else if (srcLower.includes('airbnb')) { chName = 'Airbnb'; chColor = 'bg-pink-600'; }
+      else if (srcLower.includes('agoda')) { chName = 'Agoda'; chColor = 'bg-emerald-600'; }
+      else if (srcLower.includes('makemytrip') || srcLower.includes('mmt')) { chName = 'MakeMyTrip'; chColor = 'bg-rose-600'; }
+      else if (srcLower.includes('goibibo')) { chName = 'Goibibo'; chColor = 'bg-orange-600'; }
+      else if (srcLower.includes('aiosell')) { chName = 'Aiosell CM'; chColor = 'bg-indigo-600'; }
+
+      const stUpper = String(r.status || 'CONFIRMED').toUpperCase();
+      const logStatus = stUpper.includes('CANCEL') ? 'WARNING' : 'SUCCESS';
+      const checkIn = r.checkIn || r.check_in || '';
+      const checkOut = r.checkOut || r.check_out || '';
+
+      return {
+        id: `LOG-${r.id}`,
+        timestamp: r.createdAt || r.created_at || checkIn || '—',
+        channel: chName,
+        channelColor: chColor,
+        event: stUpper.includes('CANCEL') ? 'Booking Cancelled' : `Reservation Sync (${stUpper})`,
+        actor: src,
+        details: `${r.guest || 'Guest'} • Room #${r.room_number || r.room || 'Assigned'} • ${checkIn}→${checkOut} • ₹${Number(r.amount || 0).toLocaleString('en-IN')}`,
+        responseCode: '200 OK',
+        latency: 'Realtime',
+        status: logStatus,
+        payload: { id: r.id, guest: r.guest, room_number: r.room_number, status: stUpper, checkIn, checkOut, amount: r.amount, source: src }
+      };
+    });
+    return [...logs, ...derived];
+  }, [logs, reservations]);
+
   const handleRefresh = () => {
     setIsRefreshing(true);
     setTimeout(() => {
       setIsRefreshing(false);
       showNotification('Channel Manager Audit Logs refreshed.');
-    }, 600);
+    }, 400);
   };
 
-  const filteredLogs = logs.filter(log => {
-    const matchesSearch = 
-      log.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.channel.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.event.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.details.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.actor.toLowerCase().includes(searchTerm.toLowerCase());
+  const filteredLogs = liveDerivedLogs.filter(log => {
+    const matchesSearch =
+      String(log.id || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      String(log.channel || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      String(log.event || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      String(log.details || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      String(log.actor || '').toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesChannel = channelFilter === 'ALL' || log.channel === channelFilter;
     const matchesStatus = statusFilter === 'ALL' || log.status === statusFilter;
 
     return matchesSearch && matchesChannel && matchesStatus;
   });
+
+  const handleExportAuditCsv = () => {
+    const slug = (currentHotel?.slug || 'hotel').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const headers = ['Log ID', 'Timestamp', 'Channel', 'Event', 'Origin / Actor', 'Details', 'Response Code', 'Status'];
+    const rows = filteredLogs.map((l) => [
+      l.id,
+      l.timestamp,
+      l.channel,
+      l.event,
+      l.actor,
+      l.details,
+      l.responseCode,
+      l.status
+    ]);
+    const res = downloadCsvFile(`${slug}-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    showNotification(`Exported ${res.rowCount} audit log(s) to ${res.filename}.`);
+  };
 
   return (
     <div className="space-y-4 pb-12 animate-in fade-in duration-200">
@@ -109,8 +163,8 @@ export default function AuditLogsView() {
           </button>
 
           <button
-            onClick={() => showNotification('Audit logs downloaded as CSV.')}
-            className="flex items-center space-x-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-xs font-bold shadow-2xs transition"
+            onClick={handleExportAuditCsv}
+            className="flex items-center space-x-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-xs font-bold shadow-2xs transition cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export CSV</span>

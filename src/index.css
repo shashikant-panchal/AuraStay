@@ -91,13 +91,16 @@
     visibility: hidden;
   }
 
-  /* Reveal only the printable voucher and its descendants */
+  /* Reveal only the printable voucher/statement and its descendants */
   #printable-booking-voucher,
-  #printable-booking-voucher * {
+  #printable-booking-voucher *,
+  #printable-statement-sheet,
+  #printable-statement-sheet * {
     visibility: visible !important;
   }
 
-  #printable-booking-voucher {
+  #printable-booking-voucher,
+  #printable-statement-sheet {
     position: absolute !important;
     left: 0 !important;
     top: 0 !important;

@@ -8,9 +8,12 @@ import {
   ChevronDown,
   ChevronUp,
   Percent,
-  CheckCircle2
+  CheckCircle2,
+  Download,
+  Printer
 } from 'lucide-react';
 import { summarizeRevenueByMonth } from '../../utils/bookingHelpers';
+import { downloadCsvFile, openPrintableDocument } from '../../utils/exportPrintHelpers';
 
 export default function MonthlyRevenueBreakdownCard({
   reservations = [],
@@ -60,6 +63,105 @@ export default function MonthlyRevenueBreakdownCard({
     setSelectedMonth('ALL');
     setFromDate('');
     setToDate('');
+  };
+
+  const handleExportMonthlyCsv = () => {
+    const headers = [
+      'Month Name',
+      'Active Bookings',
+      'Room Nights',
+      'Successful Income Excl. Cancelled (INR)',
+      'Collected (INR)',
+      'Pending Due (INR)',
+      'Taxable Turnover (INR)',
+      'CGST 2.5% (INR)',
+      'SGST 2.5% (INR)',
+      'Total GST 5% (INR)',
+      'Cancelled Bookings',
+      'Cancelled Value Excluded (INR)'
+    ];
+    const rows = report.monthlyBreakdown.map((m) => [
+      m.monthName,
+      m.activeCount,
+      m.activeNights,
+      m.grossRevenue.toFixed(2),
+      m.collectedAmount.toFixed(2),
+      m.pendingAmount.toFixed(2),
+      m.taxableTurnover.toFixed(2),
+      m.cgst25.toFixed(2),
+      m.sgst25.toFixed(2),
+      m.gst5Amount.toFixed(2),
+      m.cancelledCount,
+      m.cancelledAmount.toFixed(2)
+    ]);
+    rows.push([
+      'TOTAL (FILTERED)',
+      report.totals.activeCount,
+      report.totals.activeNights,
+      report.totals.grossRevenue.toFixed(2),
+      report.totals.collectedAmount.toFixed(2),
+      report.totals.pendingAmount.toFixed(2),
+      report.totals.taxableTurnover.toFixed(2),
+      report.totals.cgst25.toFixed(2),
+      report.totals.sgst25.toFixed(2),
+      report.totals.gst5Amount.toFixed(2),
+      report.totals.cancelledCount,
+      report.totals.cancelledAmount.toFixed(2)
+    ]);
+    downloadCsvFile(`monthly-income-report-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+  };
+
+  const handlePrintMonthlySummary = () => {
+    openPrintableDocument({
+      title,
+      subtitle,
+      metaPairs: [
+        { label: 'Month Filter', value: selectedMonth === 'ALL' ? 'All Months' : selectedMonth },
+        { label: 'Date Range', value: fromDate || toDate ? `${fromDate || 'Start'} → ${toDate || 'Present'}` : 'All Dates' },
+        { label: 'Date Basis', value: dateBasis === 'BOOKED_ON' ? 'Booked Date' : 'Stay Month (Check-In)' },
+        { label: 'Cancelled Excluded', value: `${report.totals.cancelledCount} (₹${report.totals.cancelledAmount.toLocaleString('en-IN')})` }
+      ],
+      kpis: [
+        { label: 'Successful Income', value: `₹${report.totals.grossRevenue.toLocaleString('en-IN')}`, sub: `${report.totals.activeCount} active stays • ${report.totals.activeNights} nights` },
+        { label: 'Collected', value: `₹${report.totals.collectedAmount.toLocaleString('en-IN')}`, sub: `Due: ₹${report.totals.pendingAmount.toLocaleString('en-IN')}` },
+        { label: '5% GST Liability', value: `₹${report.totals.gst5Amount.toLocaleString('en-IN')}`, sub: `CGST ₹${report.totals.cgst25.toLocaleString('en-IN')} + SGST ₹${report.totals.sgst25.toLocaleString('en-IN')}` },
+        { label: 'Cancelled (Excluded)', value: `${report.totals.cancelledCount}`, sub: `₹${report.totals.cancelledAmount.toLocaleString('en-IN')}` }
+      ],
+      sections: [
+        {
+          title: 'Month-Wise Income Breakdown',
+          headers: ['Month Name', 'Bookings', 'Nights', 'Income (Excl. Canc.)', 'Collected', 'Pending', '5% GST', 'Cancelled (Excluded)'],
+          align: ['left', 'center', 'center', 'right', 'right', 'right', 'right', 'right'],
+          rows: report.monthlyBreakdown.map((m) => [
+            m.monthName,
+            m.activeCount,
+            m.activeNights,
+            `₹${m.grossRevenue.toLocaleString('en-IN')}`,
+            `₹${m.collectedAmount.toLocaleString('en-IN')}`,
+            `₹${m.pendingAmount.toLocaleString('en-IN')}`,
+            `₹${m.gst5Amount.toLocaleString('en-IN')}`,
+            `${m.cancelledCount} (₹${m.cancelledAmount.toLocaleString('en-IN')})`
+          ])
+        },
+        ...(report.cancelledBookings.length > 0
+          ? [
+              {
+                title: 'Cancelled Bookings Register (Excluded from Income)',
+                headers: ['Booking ID', 'Guest', 'Stay Dates', 'Month', 'Source', 'Cancelled Amount'],
+                align: ['left', 'left', 'left', 'left', 'left', 'right'],
+                rows: report.cancelledBookings.map((c) => [
+                  c.id,
+                  c.guest || 'Guest',
+                  `${c.checkIn || c.check_in} → ${c.checkOut || c.check_out}`,
+                  c.monthName,
+                  c.source || 'Direct',
+                  `₹${c.cancelledAmount.toLocaleString('en-IN')}`
+                ])
+              }
+            ]
+          : [])
+      ]
+    });
   };
 
   return (
@@ -151,6 +253,26 @@ export default function MonthlyRevenueBreakdownCard({
               <span>Reset</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleExportMonthlyCsv}
+            className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition shadow-2xs"
+            title="Export Monthly Income & Cancelled Report to CSV"
+          >
+            <Download className="w-3 h-3 text-emerald-600" />
+            <span>CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handlePrintMonthlySummary}
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition shadow-2xs"
+            title="Print Official Monthly Income & Tax Statement"
+          >
+            <Printer className="w-3 h-3" />
+            <span>Print</span>
+          </button>
         </div>
       </div>
 

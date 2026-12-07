@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useDashboard } from '../../context/DashboardContext';
 import { isActiveRevenueReservation, isCancelledReservation } from '../../utils/bookingHelpers';
+import { downloadCsvFile } from '../../utils/exportPrintHelpers';
 import {
   TrendingUp,
   Share2,
@@ -126,6 +127,56 @@ export default function RevenueInsightsView() {
     ? channelData
     : channelData.filter(c => c.id === selectedChannel);
 
+  const handleExportRevenueCsv = () => {
+    const headers = [
+      'Distribution Channel',
+      'Share (%)',
+      'Active Bookings',
+      'Cancelled Bookings',
+      'Cancel Rate',
+      'Room Nights',
+      'Gross Revenue Excl. Cancelled (INR)',
+      'ADR (INR)',
+      'Commission (%)',
+      'Commission Cost (INR)',
+      'Net Realized Revenue (INR)',
+      'Avg Lead Time',
+      'Parity Status'
+    ];
+    const rows = filteredChannels.map((ch) => [
+      ch.name,
+      `${ch.share}%`,
+      ch.bookings,
+      ch.cancelledBookings,
+      ch.cancellationRate,
+      ch.roomNights,
+      ch.revenue.toFixed(2),
+      ch.adr.toFixed(2),
+      `${ch.commissionPct}%`,
+      ch.commissionAmount.toFixed(2),
+      ch.netRevenue.toFixed(2),
+      ch.avgLeadTime,
+      ch.parityStatus
+    ]);
+    rows.push([
+      'TOTAL',
+      '100%',
+      totalBookings,
+      filteredChannels.reduce((s, c) => s + c.cancelledBookings, 0),
+      '-',
+      totalRoomNights,
+      totalGrossRevenue.toFixed(2),
+      overallAdr.toFixed(2),
+      `${blendedCommissionRate}%`,
+      totalCommission.toFixed(2),
+      totalNetRevenue.toFixed(2),
+      '-',
+      '-'
+    ]);
+    const res = downloadCsvFile(`revenue-insights-${dateRange.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    showNotification(`Exported ${res.rowCount} channel rows to ${res.filename}.`);
+  };
+
   return (
     <div className="space-y-4 pb-12 animate-in fade-in duration-200">
       {/* 1. Breadcrumb */}
@@ -186,8 +237,8 @@ export default function RevenueInsightsView() {
 
           {/* Export Report */}
           <button
-            onClick={() => showNotification('Exporting Revenue Insights summary to CSV...')}
-            className="flex items-center space-x-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-xs font-bold shadow-2xs transition"
+            onClick={handleExportRevenueCsv}
+            className="flex items-center space-x-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-xs font-bold shadow-2xs transition cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export CSV</span>

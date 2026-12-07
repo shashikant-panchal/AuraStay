@@ -28,7 +28,8 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import DetailedReportView from '../reports/DetailedReportView';
-import { isActiveRevenueReservation } from '../../utils/bookingHelpers';
+import { isActiveRevenueReservation, calculateGst5Breakdown } from '../../utils/bookingHelpers';
+import { downloadCsvFile, openPrintableDocument } from '../../utils/exportPrintHelpers';
 import { getLocalTodayStr, resolveRoomTodayState } from '../../utils/roomState';
 
 const REPORTS_CATALOG = [
@@ -397,6 +398,18 @@ export default function ReportsView() {
               { metric: 'Local Police PS Station Ref', value: 'Station Log Active', status: 'Logged' }
             ]
           };
+        case 'gst-report': {
+          const gstSummary = calculateGst5Breakdown(totalRevenue, { taxInclusive: true });
+          return {
+            ...report,
+            data: [
+              { metric: 'Total Taxable Room Revenue (Excl. Cancelled)', value: `₹${gstSummary.taxable.toLocaleString('en-IN')}`, status: 'Taxable' },
+              { metric: 'CGST Collected (2.5%)', value: `₹${gstSummary.cgst.toLocaleString('en-IN')}`, status: 'Accrued' },
+              { metric: 'SGST Collected (2.5%)', value: `₹${gstSummary.sgst.toLocaleString('en-IN')}`, status: 'Accrued' },
+              { metric: 'Total GST Liability (GSTR-1 @ 5%)', value: `₹${gstSummary.totalGst.toLocaleString('en-IN')}`, status: 'Ready to File' }
+            ]
+          };
+        }
         default:
           return report;
       }
@@ -434,7 +447,40 @@ export default function ReportsView() {
   }, [dynamicReportsCatalog, searchQuery, selectedDepartment]);
 
   const handleDownload = (format) => {
-    showNotification(`Exporting ${activeReportModal?.title} in ${format} format...`);
+    const targetReport = activeReportModal;
+    if (!targetReport) return;
+
+    const rows = Array.isArray(targetReport.data) ? targetReport.data : [];
+    const safeSlug = String(targetReport.title || 'report')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+
+    if (format === 'CSV') {
+      const headers = ['Metric / Line Item', 'Recorded Value', 'Compliance Status'];
+      const csvRows = rows.map((row) => [row.metric || '', row.value || '', row.status || '']);
+      const res = downloadCsvFile(`${safeSlug}-${new Date().toISOString().slice(0, 10)}.csv`, headers, csvRows);
+      showNotification(`Exported ${res.rowCount} metric(s) to ${res.filename}.`);
+      return;
+    }
+
+    openPrintableDocument({
+      title: targetReport.title || 'Hotel Statutory Report',
+      subtitle: targetReport.subtitle || targetReport.overview || '',
+      metaPairs: [
+        { label: 'Report Period', value: reportDateRange },
+        { label: 'Department', value: (targetReport.departments || []).join(', ') || 'Management' },
+        { label: 'Metrics', value: `${rows.length} Items` },
+        { label: 'Status', value: 'Verified Live' }
+      ],
+      sections: [
+        {
+          title: `${targetReport.title} Breakdown`,
+          headers: ['Metric / Line Item', 'Recorded Value', 'Status'],
+          align: ['left', 'right', 'center'],
+          rows: rows.map((row) => [row.metric || '', row.value || '', row.status || ''])
+        }
+      ]
+    });
   };
 
   // If a specific report is opened, navigate to its dedicated full-page view
