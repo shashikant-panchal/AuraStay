@@ -44,6 +44,7 @@ import BlockRoomModal from '../modals/BlockRoomModal';
 import RoomActionsModal from '../modals/RoomActionsModal';
 import CheckInModal from '../modals/CheckInModal';
 import TodayGlanceRevenueCard from '../dashboard/TodayGlanceRevenueCard';
+import MonthlyRevenueBreakdownCard from '../common/MonthlyRevenueBreakdownCard';
 import { compareCategoryNames, compareRoomNumbers } from '../../utils/roomSort';
 import { getLocalTodayStr, resolveRoomTodayState } from '../../utils/roomState';
 import {
@@ -1142,6 +1143,13 @@ export default function DashboardView() {
 
       {/* Today At A Glance Revenue & Yield Overview Card */}
       <TodayGlanceRevenueCard enrichedRooms={enrichedRooms} />
+
+      {/* Month-Wise & Date-Wise Revenue Breakdown (Excl. Cancelled + Separate Cancelled Log) */}
+      <MonthlyRevenueBreakdownCard
+        reservations={reservations}
+        title="Dashboard Month-Wise Revenue & Cancelled Bookings"
+        subtitle="Filter income by Month or Custom Dates • Revenue strictly reflects active/successful bookings with Cancelled tracked separately"
+      />
 
       {/* 5. Modals Mounted Dynamically */}
       <RoomActionsModal

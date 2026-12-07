@@ -25,11 +25,15 @@ import {
   ChevronsUpDown,
   RotateCcw,
   MessageCircle,
-  User
+  User,
+  ArrowRightLeft,
+  Trash2
 } from 'lucide-react';
 import FolioBillingModal from '../modals/FolioBillingModal';
 import CheckInModal from '../modals/CheckInModal';
 import CollectPaymentModal from '../modals/CollectPaymentModal';
+import ShiftRoomModal from '../modals/ShiftRoomModal';
+import DeleteReservationConfirmModal from '../modals/DeleteReservationConfirmModal';
 import { compareCategoryNames, compareRoomNumbers } from '../../utils/roomSort';
 import { resolveRoomTodayState } from '../../utils/roomState';
 import {
@@ -121,6 +125,8 @@ export default function StayViewCalendar() {
   const [folioActiveBooking, setFolioActiveBooking] = useState(null);
   const [checkInModalRes, setCheckInModalRes] = useState(null);
   const [collectPaymentModalRes, setCollectPaymentModalRes] = useState(null);
+  const [shiftModalRes, setShiftModalRes] = useState(null);
+  const [deleteModalRes, setDeleteModalRes] = useState(null);
 
   // Category collapse states
   const [collapsedCategories, setCollapsedCategories] = useState({});
@@ -1804,6 +1810,35 @@ export default function StayViewCalendar() {
                 Folio &amp; Invoice
               </button>
 
+              {!isCancelledReservation(selectedBooking) && !isCheckedOutStatus(selectedBooking.status) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const matched = (reservations || []).find(r => r.id === selectedBooking.id) || selectedBooking.rawRes || selectedBooking;
+                    setShiftModalRes(matched);
+                    setSelectedBooking(null);
+                  }}
+                  className="flex-1 min-w-[120px] py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold text-xs rounded-xl transition flex items-center justify-center space-x-1.5 cursor-pointer"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  <span>Shift Room</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const matched = (reservations || []).find(r => r.id === selectedBooking.id) || selectedBooking.rawRes || selectedBooking;
+                  setDeleteModalRes(matched);
+                  setSelectedBooking(null);
+                }}
+                className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs rounded-xl transition flex items-center justify-center space-x-1.5 cursor-pointer"
+                title="Delete Reservation"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setSelectedBooking(null)}
@@ -1873,6 +1908,25 @@ export default function StayViewCalendar() {
           isOpen={Boolean(collectPaymentModalRes)}
           onClose={() => setCollectPaymentModalRes(null)}
           reservation={collectPaymentModalRes}
+        />
+      )}
+
+      {/* Room Shift Modal (Pre-Check-In & Occupied) */}
+      {shiftModalRes && (
+        <ShiftRoomModal
+          isOpen={Boolean(shiftModalRes)}
+          onClose={() => setShiftModalRes(null)}
+          reservation={shiftModalRes}
+          sourceRoom={rooms.find(r => String(r.roomNumber || r.room_number) === String(shiftModalRes.room_number || shiftModalRes.roomNumber || '')) || null}
+        />
+      )}
+
+      {/* Permanent Delete Reservation Modal */}
+      {deleteModalRes && (
+        <DeleteReservationConfirmModal
+          isOpen={Boolean(deleteModalRes)}
+          onClose={() => setDeleteModalRes(null)}
+          reservation={deleteModalRes}
         />
       )}
     </div>

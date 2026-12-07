@@ -991,11 +991,11 @@ export default function FrontOfficeView() {
                 <span>₹0.00</span>
               </div>
               <div className="flex justify-between border-b border-slate-200 pb-2">
-                <span>CGST (6%):</span>
+                <span>CGST (2.5%):</span>
                 <span>₹0.00</span>
               </div>
               <div className="flex justify-between border-b border-slate-200 pb-2">
-                <span>SGST (6%):</span>
+                <span>SGST (2.5%):</span>
                 <span>₹0.00</span>
               </div>
               <div className="flex justify-between text-sm font-bold text-slate-900 pt-1">

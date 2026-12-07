@@ -125,7 +125,7 @@ export default function IdDocumentScanner({
     const w = video.videoWidth || 1024;
     const h = video.videoHeight || 640;
 
-    const maxDim = 960;
+    const maxDim = 760;
     let outW = w;
     let outH = h;
     if (outW > maxDim || outH > maxDim) {
@@ -140,13 +140,13 @@ export default function IdDocumentScanner({
     const ctx = canvas.getContext('2d');
     ctx.drawImage(video, 0, 0, outW, outH);
 
-    // Fit under 55 KB budget
+    // Fit strictly under 28 KB budget for Free-Tier Supabase egress/storage
     const fitWithinBudget = (mimeType) => {
-      for (let q = 0.76; q >= 0.32; q -= 0.1) {
+      for (let q = 0.72; q >= 0.25; q -= 0.08) {
         const encoded = canvas.toDataURL(mimeType, Number(q.toFixed(2)));
-        if (encoded.length <= 55 * 1024 * 1.37) return encoded;
+        if (encoded.length <= 28 * 1024 * 1.37) return encoded;
       }
-      return canvas.toDataURL(mimeType, 0.3);
+      return canvas.toDataURL(mimeType, 0.22);
     };
 
     let dataUrl = fitWithinBudget('image/webp');
@@ -221,7 +221,10 @@ export default function IdDocumentScanner({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center space-x-1.5 text-[11px] font-bold text-slate-700">
             <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
-            <span>ID Photo / Document Scan ({safePhotos.length}/{maxPhotos})</span>
+            <span>Aadhaar / ID Photo Scan ({safePhotos.length}/{maxPhotos})</span>
+            <span className="text-[9.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+              ≤28KB Ultra-Compressed
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -281,6 +284,7 @@ export default function IdDocumentScanner({
                   {photo.capturedAt
                     ? new Date(photo.capturedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
                     : 'Verified KYC Copy'}
+                  {photo.dataUrl ? ` • ~${Math.max(1, Math.round((photo.dataUrl.length * 0.75) / 1024))} KB` : ''}
                 </p>
                 <div className="flex items-center gap-2 mt-1">
                   <button

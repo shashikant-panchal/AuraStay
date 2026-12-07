@@ -249,9 +249,9 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
   const discountAmount = Math.round((subtotalCharges * discountPercent) / 100);
   const netCharges = Math.round((subtotalCharges - discountAmount) * 100) / 100;
   
-  // Tax calculation (CGST + SGST optional 12% blended)
-  const cgstAmount = isGstEnabled ? Math.round(netCharges * 0.06) : 0;
-  const sgstAmount = isGstEnabled ? Math.round(netCharges * 0.06) : 0;
+  // Tax calculation (CGST + SGST 5% unified: 2.5% CGST + 2.5% SGST)
+  const cgstAmount = isGstEnabled ? Math.round(netCharges * 0.025) : 0;
+  const sgstAmount = isGstEnabled ? Math.round(netCharges * 0.025) : 0;
   const grandTotal = Math.round((netCharges + cgstAmount + sgstAmount) * 100) / 100;
 
   const totalPaid = Math.round(displayedPaymentEntries.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) * 100) / 100;
@@ -274,7 +274,7 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
       rate: Number(newAmount),
       qty: 1,
       amount: Number(newAmount),
-      gst: newCategory === 'F&B' ? 5 : 12
+      gst: 5
     };
 
     const updatedItems = [...folioItems, newItem];
@@ -513,11 +513,11 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
           </tr>` : ''}
           ${isGstEnabled ? `
           <tr>
-            <td style="color:#64748b;">CGST (6%):</td>
+            <td style="color:#64748b;">CGST (2.5%):</td>
             <td style="text-align:right;">₹ ${cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
           </tr>
           <tr>
-            <td style="color:#64748b;">SGST (6%):</td>
+            <td style="color:#64748b;">SGST (2.5%):</td>
             <td style="text-align:right;">₹ ${sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
           </tr>` : `
           <tr>
@@ -752,9 +752,9 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                   : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
               }`}
-              title="Toggle optional 12% GST"
+              title="Toggle optional 5% GST (2.5% CGST + 2.5% SGST)"
             >
-              <span>{isGstEnabled ? '✓ GST (12%) Added' : '+ Add GST (Optional)'}</span>
+              <span>{isGstEnabled ? '✓ GST (5%) Added' : '+ Add GST (5% Optional)'}</span>
             </button>
           </div>
         </div>
@@ -1065,7 +1065,7 @@ export default function FolioBillingModal({ isOpen, onClose, room, reservation, 
                   </div>
                 )}
                 <div className="flex justify-between sm:justify-end space-x-6 text-slate-600">
-                  <span>Taxes {isGstEnabled ? '(CGST + SGST 12%)' : '(GST 0% - Optional)'}:</span>
+                  <span>Taxes {isGstEnabled ? '(CGST 2.5% + SGST 2.5% = 5%)' : '(GST 0% - Optional)'}:</span>
                   <span className={`font-mono font-semibold ${isGstEnabled ? 'text-slate-800' : 'text-slate-400'}`}>
                     ₹{(cgstAmount + sgstAmount).toLocaleString('en-IN')}
                   </span>

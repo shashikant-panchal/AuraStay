@@ -1969,14 +1969,14 @@ export function DashboardProvider({ children }) {
       rate: Number(chargeItem.rate || chargeItem.amount || 0),
       qty: Number(chargeItem.qty || 1),
       amount: Number(chargeItem.amount || 0),
-      gst: chargeItem.gst !== undefined ? chargeItem.gst : 12
+      gst: chargeItem.gst !== undefined ? chargeItem.gst : 5
     };
 
     const updatedItems = [...(existing.folioItems || []), newItem];
     const subtotal = updatedItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
     const discount = Math.round((subtotal * (existing.discountPercent || 0)) / 100);
     const net = subtotal - discount;
-    const grandTotal = net + Math.round(net * 0.12);
+    const grandTotal = net + (existing.isGstEnabled === false ? 0 : Math.round(net * 0.05));
     const totalPaid = (existing.paymentEntries || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
     const balanceDue = Math.max(0, grandTotal - totalPaid);
 
@@ -3384,20 +3384,24 @@ export function DashboardProvider({ children }) {
     setRooms(prev =>
       prev.map(r => {
         const rNorm = normalizeRoomNum(r.room_number || r.roomNumber);
-        if (rNorm === srcNorm) {
-          return {
-            ...r,
-            status: resolvedSourceStatus,
-            housekeeping: 'Clean',
-            guest: null,
-            bookingId: null,
-            booking_id: null,
-            checkOut: null,
-            check_out: null,
-            isOtaLocked: false,
-            is_ota_locked: false,
-            otaChannel: ''
-          };
+        if (srcNorm && rNorm === srcNorm) {
+          const sameBooking = resolvedResId && String(r.bookingId || r.booking_id || '') === String(resolvedResId);
+          if (resolvedSourceStatus === 'VACANT_READY' || sameBooking) {
+            return {
+              ...r,
+              status: resolvedSourceStatus,
+              housekeeping: resolvedSourceStatus === 'VACANT_READY' ? 'Clean' : r.housekeeping,
+              guest: null,
+              bookingId: null,
+              booking_id: null,
+              checkOut: null,
+              check_out: null,
+              isOtaLocked: false,
+              is_ota_locked: false,
+              otaChannel: ''
+            };
+          }
+          return r;
         }
         if (rNorm === tgtNorm && (resolvedTargetStatus === 'OCCUPIED' || resolvedTargetStatus === 'RESERVED')) {
           return {
@@ -3442,7 +3446,7 @@ export function DashboardProvider({ children }) {
             changed = true;
           }
         });
-        if (next[srcExactNum] && (!resolvedResId || String(next[srcExactNum].reservationId || '') === String(resolvedResId))) {
+        if (srcExactNum && next[srcExactNum] && (!resolvedResId || String(next[srcExactNum].reservationId || '') === String(resolvedResId))) {
           next[tgtExactNum] = { ...next[srcExactNum], roomNumber: tgtExactNum };
           delete next[srcExactNum];
           changed = true;
@@ -3451,8 +3455,120 @@ export function DashboardProvider({ children }) {
       });
     }
 
-    showNotification(`Room shifted from #${srcExactNum} to #${tgtExactNum} (${reason}). Room #${srcExactNum} is now Vacant.`);
+    const srcLabel = srcExactNum && srcExactNum !== 'Unassigned' ? `from #${srcExactNum} ` : '';
+    const vacantNote = resolvedSourceStatus === 'VACANT_READY' && srcExactNum && srcExactNum !== 'Unassigned'
+      ? ` Room #${srcExactNum} is now Vacant.`
+      : '';
+    showNotification(`Room shifted ${srcLabel}to #${tgtExactNum} (${reason}).${vacantNote}`);
     return true;
+  };
+
+  // Permanently Delete Reservation (atomic 1-API-call RPC)
+  const deleteReservation = async (reservationId, { deleteGroup = false } = {}) => {
+    const cleanId = String(reservationId || '').trim();
+    if (!cleanId) return { success: false };
+
+    let deletedIds = [cleanId];
+    let freedRooms = [];
+
+    if (isSupabaseConfigured && currentHotel?.id) {
+      try {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('admin_delete_reservation', {
+          p_hotel_id: currentHotel.id,
+          p_reservation_id: cleanId,
+          p_delete_group: Boolean(deleteGroup)
+        });
+        if (rpcErr) throw rpcErr;
+        if (Array.isArray(rpcRes?.deletedIds) && rpcRes.deletedIds.length > 0) {
+          deletedIds = rpcRes.deletedIds.map(String);
+        }
+        if (Array.isArray(rpcRes?.freedRooms)) {
+          freedRooms = rpcRes.freedRooms.map(String);
+        }
+        invalidateCache(`pms:dashboard:${currentHotel.id}`);
+      } catch (err) {
+        console.warn('Delete reservation RPC error:', err);
+        showNotification(err?.message || 'Failed to delete reservation.', 'error');
+        return { success: false, error: err };
+      }
+    }
+
+    const deletedSet = new Set(deletedIds.map((id) => String(id).trim()));
+    const freedNormSet = new Set(freedRooms.map((n) => normalizeRoomNum(n)));
+
+    const nextReservations = (reservations || []).filter((r) => !deletedSet.has(String(r.id).trim()));
+    setReservations(nextReservations);
+
+    const todayIso = getLocalTodayStr();
+    setRooms((prev) =>
+      prev.map((rm) => {
+        const rmNorm = normalizeRoomNum(rm.room_number || rm.roomNumber);
+        const heldDeleted = rm.bookingId && deletedSet.has(String(rm.bookingId).trim());
+        const heldLegacy = rm.booking_id && deletedSet.has(String(rm.booking_id).trim());
+        if (!heldDeleted && !heldLegacy && !freedNormSet.has(rmNorm)) {
+          return rm;
+        }
+        // Reconcile locally from remaining active reservations (0 extra queries!)
+        const activeReplacement = nextReservations.find((cand) => {
+          const st = String(cand.status || '').toUpperCase();
+          if (['CANCELLED', 'CANCELED', 'CHECKED_OUT', 'CHECKEDOUT', 'NO_SHOW'].includes(st)) return false;
+          const candNorm = normalizeRoomNum(cand.room_number || (String(cand.room || '').match(/\b(\d+)\b/)?.[1] || ''));
+          if (candNorm !== rmNorm) return false;
+          const cIn = String(cand.checkIn || cand.check_in || todayIso).slice(0, 10);
+          const cOut = String(cand.checkOut || cand.check_out || todayIso).slice(0, 10);
+          if (['CHECKED_IN', 'CHECKEDIN', 'OCCUPIED'].includes(st)) return cIn <= todayIso;
+          return cIn <= todayIso && cOut > todayIso;
+        });
+
+        if (activeReplacement) {
+          const st = String(activeReplacement.status || '').toUpperCase();
+          const newStatus = ['CHECKED_IN', 'CHECKEDIN', 'OCCUPIED'].includes(st) ? 'OCCUPIED' : 'RESERVED';
+          return {
+            ...rm,
+            status: newStatus,
+            guest: activeReplacement.guest,
+            bookingId: activeReplacement.id,
+            booking_id: activeReplacement.id,
+            checkOut: activeReplacement.checkOut || activeReplacement.check_out,
+            check_out: activeReplacement.checkOut || activeReplacement.check_out
+          };
+        }
+
+        return {
+          ...rm,
+          status: 'VACANT_READY',
+          housekeeping: 'Clean',
+          guest: null,
+          bookingId: null,
+          booking_id: null,
+          checkOut: null,
+          check_out: null,
+          isOtaLocked: false,
+          is_ota_locked: false,
+          otaChannel: ''
+        };
+      })
+    );
+
+    setFolios((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      Object.keys(next).forEach((k) => {
+        const f = next[k];
+        if (deletedSet.has(String(k)) || (f && f.reservationId && deletedSet.has(String(f.reservationId)))) {
+          delete next[k];
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+
+    showNotification(
+      deletedIds.length > 1
+        ? `Deleted ${deletedIds.length} linked reservations and freed rooms.`
+        : `Reservation #${cleanId} permanently deleted.`
+    );
+    return { success: true, deletedIds, deletedCount: deletedIds.length, freedRooms };
   };
 
   // 2. Extend Stay
@@ -4052,6 +4168,7 @@ export function DashboardProvider({ children }) {
       toggleDeskTask,
       deleteDeskTask,
       shiftRoom,
+      deleteReservation,
       extendStay,
       checkoutRoom,
       checkoutConfirmData,

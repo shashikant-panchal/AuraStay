@@ -35,12 +35,16 @@ import {
   Edit3,
   Check,
   X,
-  MessageCircle
+  MessageCircle,
+  ArrowRightLeft,
+  Trash2
 } from 'lucide-react';
 import BookingPaymentsModal from '../modals/BookingPaymentsModal';
 import FolioBillingModal from '../modals/FolioBillingModal';
 import CheckInModal from '../modals/CheckInModal';
 import CollectPaymentModal from '../modals/CollectPaymentModal';
+import ShiftRoomModal from '../modals/ShiftRoomModal';
+import DeleteReservationConfirmModal from '../modals/DeleteReservationConfirmModal';
 import BookingVoucher from '../common/BookingVoucher';
 import BookARoomView from './BookARoomView';
 import {
@@ -181,9 +185,11 @@ export default function ReservationManagementView({ isSubTab = false }) {
   // Invoice modal
   const [invoiceModalData, setInvoiceModalData] = useState(null);
 
-  // Check In & Front Desk Payment Modals
+  // Check In, Shift, Delete & Front Desk Payment Modals
   const [checkInModalRes, setCheckInModalRes] = useState(null);
   const [collectPaymentModalRes, setCollectPaymentModalRes] = useState(null);
+  const [shiftModalRes, setShiftModalRes] = useState(null);
+  const [deleteModalRes, setDeleteModalRes] = useState(null);
 
   // Inline Customer Name Edit State (table & inspector modal)
   const [editingGuestResId, setEditingGuestResId] = useState(null);
@@ -937,6 +943,14 @@ export default function ReservationManagementView({ isSubTab = false }) {
                                 <span>Check In All ({pendingGroupRows.length})</span>
                               </button>
                             )}
+                            <button
+                              onClick={() => setShiftModalRes(res)}
+                              className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition cursor-pointer"
+                              title="Shift / Change Assigned Room Before Check-In"
+                            >
+                              <ArrowRightLeft className="w-3 h-3" />
+                              <span>Shift</span>
+                            </button>
                           </>
                         )}
                         {(['CHECKEDIN', 'CHECKED_IN', 'OCCUPIED'].includes(res.status)) && (
@@ -950,6 +964,14 @@ export default function ReservationManagementView({ isSubTab = false }) {
                               title="Open Room Folio & Billing"
                             >
                               <span>Folio</span>
+                            </button>
+                            <button
+                              onClick={() => setShiftModalRes(res)}
+                              className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[10.5px] font-bold flex items-center space-x-1 transition cursor-pointer"
+                              title="Shift Guest to Another Room"
+                            >
+                              <ArrowRightLeft className="w-3 h-3" />
+                              <span>Shift</span>
                             </button>
                             <button
                               onClick={() => {
@@ -1075,6 +1097,14 @@ export default function ReservationManagementView({ isSubTab = false }) {
                         >
                           <Printer className="w-3 h-3 text-slate-600" />
                           <span>Invoice</span>
+                        </button>
+
+                        <button
+                          onClick={() => setDeleteModalRes(res)}
+                          className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg transition cursor-pointer"
+                          title="Delete Reservation"
+                        >
+                          <Trash2 className="w-3 h-3" />
                         </button>
                       </div>
                     </td>
@@ -1296,6 +1326,30 @@ export default function ReservationManagementView({ isSubTab = false }) {
                       Edit Full Profile &amp; ID
                     </button>
                   )}
+                  {!isCancelledReservation(inspectedReservation) && !isCheckedOutStatus(inspectedReservation.status) && (
+                    <button
+                      onClick={() => {
+                        const target = inspectedReservation;
+                        setInspectedReservation(null);
+                        setShiftModalRes(target);
+                      }}
+                      className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg font-bold text-xs shadow-2xs cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <ArrowRightLeft className="w-3.5 h-3.5" />
+                      <span>Shift Room</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      const target = inspectedReservation;
+                      setInspectedReservation(null);
+                      setDeleteModalRes(target);
+                    }}
+                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-xs shadow-2xs cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
                   <button
                     onClick={() => {
                       setFolioActiveRsvn(inspectedReservation);
@@ -1406,6 +1460,25 @@ export default function ReservationManagementView({ isSubTab = false }) {
           isOpen={Boolean(collectPaymentModalRes)}
           onClose={() => setCollectPaymentModalRes(null)}
           reservation={collectPaymentModalRes}
+        />
+      )}
+
+      {/* Room Shift Modal (Pre-Check-In & Occupied) */}
+      {shiftModalRes && (
+        <ShiftRoomModal
+          isOpen={Boolean(shiftModalRes)}
+          onClose={() => setShiftModalRes(null)}
+          reservation={shiftModalRes}
+          sourceRoom={rooms.find(r => String(r.roomNumber || r.room_number) === String(shiftModalRes.room_number || '')) || null}
+        />
+      )}
+
+      {/* Permanent Delete Reservation Modal */}
+      {deleteModalRes && (
+        <DeleteReservationConfirmModal
+          isOpen={Boolean(deleteModalRes)}
+          onClose={() => setDeleteModalRes(null)}
+          reservation={deleteModalRes}
         />
       )}
 

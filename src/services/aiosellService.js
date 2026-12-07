@@ -821,13 +821,32 @@ export function parseAiosellWebhookPayload(payload) {
     };
   }
 
+  const INVALID_GUEST_TOKEN_RE = /^(null|undefined|nil|nan|none|n\/a|na|unknown|-+)$/i;
+  const sanitizeGuestName = (raw) => {
+    if (raw === null || raw === undefined) return '';
+    return String(raw)
+      .trim()
+      .split(/\s+/)
+      .filter((t) => t && !INVALID_GUEST_TOKEN_RE.test(t))
+      .join(' ')
+      .trim();
+  };
+  const extractXmlGuestName = (rawXml) => {
+    if (typeof rawXml !== 'string' || !rawXml.includes('<')) return '';
+    const g = rawXml.match(/<GivenName>([^<]+)<\/GivenName>/i)?.[1] || '';
+    const s = rawXml.match(/<Surname>([^<]+)<\/Surname>/i)?.[1] || '';
+    return sanitizeGuestName(`${g} ${s}`);
+  };
+
   const guest = payload.guest || {};
-  const guestFirstName = guest.firstName || '';
-  const guestLastName = guest.lastName || '';
+  const guestFirstName = sanitizeGuestName(guest.firstName);
+  const guestLastName = sanitizeGuestName(guest.lastName);
   const primaryGuestName =
-    (guestFirstName + ' ' + guestLastName).trim() ||
-    payload.rooms?.[0]?.guestName ||
-    [payload.rooms?.[0]?.guest?.firstName, payload.rooms?.[0]?.guest?.lastName].filter(Boolean).join(' ').trim() ||
+    sanitizeGuestName(`${guestFirstName} ${guestLastName}`) ||
+    sanitizeGuestName(guest.fullName || guest.name || guest.guestName) ||
+    sanitizeGuestName(payload.rooms?.[0]?.guestName) ||
+    sanitizeGuestName([payload.rooms?.[0]?.guest?.firstName, payload.rooms?.[0]?.guest?.lastName].filter(Boolean).join(' ')) ||
+    extractXmlGuestName(payload.payload) ||
     `OTA Guest (${channel})`;
 
   const guestPhone = guest.phone || null;
@@ -881,8 +900,9 @@ export function parseAiosellWebhookPayload(payload) {
     const roomCode = rm?.roomCode || rm?.id || rm?.roomId || rm?.roomType || rm?.name || 'standard';
     const ratePlan = rm?.rateplanCode || rm?.rateplan?.id || rm?.rateplanId || rm?.rateplan?.name || rm?.ratePlan || payload.rateplanCode || 'EP - Room Only';
     const rmGuest =
-      (typeof rm?.guestName === 'string' && rm.guestName.trim()) ||
-      [rm?.guest?.firstName, rm?.guest?.lastName].filter(Boolean).join(' ').trim() ||
+      sanitizeGuestName(rm?.guestName) ||
+      sanitizeGuestName(typeof rm?.guest === 'string' ? rm.guest : '') ||
+      sanitizeGuestName([rm?.guest?.firstName, rm?.guest?.lastName].filter(Boolean).join(' ')) ||
       primaryGuestName;
 
     const rawPrice = Array.isArray(rm?.prices) && rm.prices.length > 0

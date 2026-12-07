@@ -134,10 +134,10 @@ export default function CreateReservationModal() {
   };
   const nightsCount = calculateNights();
 
-  // Commercials
+  // Commercials (Unified 5% GST)
   const grossSubtotal = Number(tariffRate || 0) * nightsCount;
   const netSubtotal = Math.max(0, grossSubtotal - Number(discountAmount || 0));
-  const taxes = isGstEnabled ? Math.round(netSubtotal * 0.12) : 0;
+  const taxes = isGstEnabled ? Math.round(netSubtotal * 0.05) : 0;
   const totalTariff = netSubtotal + taxes;
   const balanceRemaining = Math.max(0, totalTariff - Number(advancePaid || 0));
 
@@ -568,7 +568,7 @@ export default function CreateReservationModal() {
 
               <div>
                 <label className="text-[10px] text-slate-700 font-bold uppercase block mb-1">
-                  Optional GST (12%)
+                  Optional GST (5%)
                 </label>
                 <button
                   type="button"

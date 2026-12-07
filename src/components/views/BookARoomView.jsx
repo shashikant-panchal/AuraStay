@@ -23,6 +23,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
+import IdDocumentScanner from '../common/IdDocumentScanner';
 
 export default function BookARoomView({ onBack, onSaveReservation }) {
   const { showNotification, rooms = [], addReservation, currentHotel } = useDashboard();
@@ -41,7 +42,9 @@ export default function BookARoomView({ onBack, onSaveReservation }) {
     name: '',
     phone: '',
     email: '',
-    idProof: ''
+    idProof: 'Aadhaar Card Verified',
+    idNumber: '',
+    idPhotos: []
   });
 
   // Stay Details
@@ -107,7 +110,7 @@ export default function BookARoomView({ onBack, onSaveReservation }) {
     }
 
     const discountedTotal = Math.max(0, roomSubTotal - disc);
-    const tax = discountedTotal * 0.12;
+    const tax = Math.round(discountedTotal * 0.05);
     const finalTotal = discountedTotal + tax;
     const adv = parseFloat(advanceAmount) || 0;
     const due = Math.max(0, finalTotal - adv);
@@ -133,6 +136,9 @@ export default function BookARoomView({ onBack, onSaveReservation }) {
       guest: guestName,
       guest_email: guest.email || null,
       guest_phone: guest.phone || null,
+      guest_id_type: guest.idProof || 'Aadhaar Card',
+      guest_id_number: guest.idNumber || null,
+      guest_id_photos: Array.isArray(guest.idPhotos) ? guest.idPhotos : [],
       room: assignedRoom,
       checkIn: checkIn || new Date().toISOString().split('T')[0],
       checkOut: checkOut || new Date(Date.now() + 86400000).toISOString().split('T')[0],
@@ -843,7 +849,7 @@ export default function BookARoomView({ onBack, onSaveReservation }) {
                 <span>-₹{calculations.discountAmount.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-slate-300">
-                <span>Taxes (GST)</span>
+                <span>Taxes (GST 5%)</span>
                 <span>₹{calculations.taxAmount.toFixed(2)}</span>
               </div>
             </div>
@@ -1074,20 +1080,45 @@ export default function BookARoomView({ onBack, onSaveReservation }) {
                 />
               </div>
 
-              <div>
-                <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                  Identity Proof / KYC
-                </label>
-                <select
-                  value={guest.idProof}
-                  onChange={(e) => setGuest({ ...guest, idProof: e.target.value })}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500"
-                >
-                  <option value="Aadhaar Card Verified">Aadhaar Card Verified</option>
-                  <option value="Passport Verified">Passport Verified</option>
-                  <option value="Driving License">Driving License</option>
-                  <option value="Corporate ID">Corporate ID</option>
-                </select>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                    Identity Proof / KYC
+                  </label>
+                  <select
+                    value={guest.idProof}
+                    onChange={(e) => setGuest({ ...guest, idProof: e.target.value })}
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  >
+                    <option value="Aadhaar Card Verified">Aadhaar Card</option>
+                    <option value="Passport Verified">Passport</option>
+                    <option value="Driving License">Driving License</option>
+                    <option value="Corporate ID">Corporate ID</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                    Aadhaar / ID Number
+                  </label>
+                  <input
+                    type="text"
+                    value={guest.idNumber || ''}
+                    onChange={(e) => setGuest({ ...guest, idNumber: e.target.value })}
+                    placeholder="e.g. 5482 1234 9876"
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-1">
+                <IdDocumentScanner
+                  photos={guest.idPhotos || []}
+                  onChange={(nextPhotos) => setGuest(prev => ({ ...prev, idPhotos: nextPhotos }))}
+                  maxPhotos={2}
+                  compact
+                  guestName={guest.name || 'Guest'}
+                  idType={guest.idProof || 'Aadhaar Card'}
+                />
               </div>
 
               <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">

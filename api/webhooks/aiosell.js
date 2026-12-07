@@ -209,10 +209,32 @@ export default async function handler(req, res) {
     }
 
     if (action === 'book' || action === 'modify') {
+      const INVALID_TOKEN_RE = /^(null|undefined|nil|nan|none|n\/a|na|unknown|-+)$/i;
+      const sanitizeGuestName = (raw) => {
+        if (raw === null || raw === undefined) return '';
+        return String(raw)
+          .trim()
+          .split(/\s+/)
+          .filter((t) => t && !INVALID_TOKEN_RE.test(t))
+          .join(' ')
+          .trim();
+      };
+      const extractXmlGuest = (xml) => {
+        if (typeof xml !== 'string' || !xml.includes('<')) return '';
+        const g = xml.match(/<GivenName>([^<]+)<\/GivenName>/i)?.[1] || '';
+        const s = xml.match(/<Surname>([^<]+)<\/Surname>/i)?.[1] || '';
+        return sanitizeGuestName(`${g} ${s}`);
+      };
+
       const guest = payload.guest || {};
+      const firstClean = sanitizeGuestName(guest.firstName);
+      const lastClean = sanitizeGuestName(guest.lastName);
       const primaryGuestName =
-        [guest.firstName, guest.lastName].filter(Boolean).join(' ').trim() ||
-        payload.rooms?.[0]?.guestName ||
+        sanitizeGuestName(`${firstClean} ${lastClean}`) ||
+        sanitizeGuestName(guest.fullName || guest.name || guest.guestName) ||
+        sanitizeGuestName(payload.rooms?.[0]?.guestName) ||
+        sanitizeGuestName([payload.rooms?.[0]?.guest?.firstName, payload.rooms?.[0]?.guest?.lastName].filter(Boolean).join(' ')) ||
+        extractXmlGuest(payload.payload) ||
         `Guest (${channel})`;
 
       const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
@@ -243,8 +265,9 @@ export default async function handler(req, res) {
       rawRooms.forEach((rm) => {
         const qty = Math.min(20, Math.max(1, Number(rm?.quantity ?? rm?.noOfRooms ?? rm?.numRooms ?? rm?.count ?? 1) || 1));
         const unitGuest =
-          (typeof rm?.guestName === 'string' && rm.guestName.trim()) ||
-          [rm?.guest?.firstName, rm?.guest?.lastName].filter(Boolean).join(' ').trim() ||
+          sanitizeGuestName(rm?.guestName) ||
+          sanitizeGuestName(typeof rm?.guest === 'string' ? rm.guest : '') ||
+          sanitizeGuestName([rm?.guest?.firstName, rm?.guest?.lastName].filter(Boolean).join(' ')) ||
           primaryGuestName;
         const unitPrice = Array.isArray(rm?.prices) && rm.prices.length > 0
           ? rm.prices.reduce((s, p) => s + (Number(p?.netAmountWithTax) || ((Number(p?.sellRate ?? p?.price ?? 0) || 0) + (Number(p?.tax ?? 0) || 0))), 0)

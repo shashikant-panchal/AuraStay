@@ -16,10 +16,14 @@ import {
   CheckCircle2,
   Building2,
   MapPin,
-  Star
+  Star,
+  ArrowRightLeft,
+  Trash2
 } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
 import IdDocumentScanner from '../common/IdDocumentScanner';
+import ShiftRoomModal from './ShiftRoomModal';
+import DeleteReservationConfirmModal from './DeleteReservationConfirmModal';
 import {
   isBookingComSource,
   isCheckedOutStatus,
@@ -38,11 +42,14 @@ export default function ReservationDetailsModal({
   const {
     currentHotel,
     reservations = [],
+    rooms = [],
     updateReservationProfile,
     fetchReservationIdPhotos,
     revertCheckoutReservation,
     settleReservation
   } = useDashboard();
+  const [isShiftOpen, setIsShiftOpen] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
@@ -838,6 +845,19 @@ export default function ReservationDetailsModal({
         {/* Footer Actions */}
         <div className="bg-slate-50 border-t border-slate-200 px-6 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
+            {!isCancelled && !isCheckedOut && (
+              <button
+                type="button"
+                disabled={isActionLoading}
+                onClick={() => setIsShiftOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs flex items-center space-x-1.5 transition shadow-xs cursor-pointer"
+                title="Shift / Reassign Room before or during stay"
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                <span>Shift Room</span>
+              </button>
+            )}
+
             {isCheckedOut && revertCheckoutReservation && (
               <button
                 type="button"
@@ -892,6 +912,17 @@ export default function ReservationDetailsModal({
                 <span>{groupSummary.isMultiRoom ? `Complete Invoice (${groupSummary.totalRooms} Rooms)` : 'Booking Invoice'}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={isActionLoading}
+              onClick={() => setIsDeleteOpen(true)}
+              className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center space-x-1.5 transition cursor-pointer"
+              title="Permanently Delete Reservation"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete</span>
+            </button>
           </div>
           <button
             type="button"
@@ -902,6 +933,20 @@ export default function ReservationDetailsModal({
           </button>
         </div>
       </div>
+
+      <ShiftRoomModal
+        isOpen={isShiftOpen}
+        onClose={() => setIsShiftOpen(false)}
+        reservation={activeReservation}
+        sourceRoom={rooms.find(r => String(r.roomNumber || r.room_number) === String(activeReservation.room_number || activeReservation.roomNumber || '')) || null}
+      />
+
+      <DeleteReservationConfirmModal
+        isOpen={isDeleteOpen}
+        onClose={() => setIsDeleteOpen(false)}
+        reservation={activeReservation}
+        onDeleted={() => onClose()}
+      />
     </div>
   );
 }

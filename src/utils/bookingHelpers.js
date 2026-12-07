@@ -5,7 +5,7 @@
  * - Driver WhatsApp message deep-linking
  * - High-clarity free-tier ID photo compression
  */
-import { compressImageFile } from './imageCompression';
+import { compressImageFile } from './imageCompression.js';
 
 export function isCancelledStatus(status) {
   const s = String(status || '').trim().toUpperCase();
@@ -149,11 +149,11 @@ export function buildGuestDriverInfoWhatsAppUrl({
 }
 
 /**
- * Compress a customer ID proof photo/scan for Free-Tier Supabase storage.
- * Keeps Aadhaar/Passport/DL text legible (~960px max dim, <= 55 KB WebP/JPEG).
+ * Compress a customer Aadhaar / ID proof photo or scan aggressively for Free-Tier Supabase storage.
+ * Keeps Aadhaar/Passport/DL text & face legible (~760px max dim, <= 28 KB WebP/JPEG).
  */
 export async function compressCustomerIdPhoto(file) {
-  return compressImageFile(file, { maxDim: 960, maxBytes: 55 * 1024 });
+  return compressImageFile(file, { maxDim: 760, maxBytes: 28 * 1024 });
 }
 
 const MULTI_ROOM_SUFFIX_RE = /-R(\d+)$/i;
@@ -343,5 +343,237 @@ export function summarizeBookingGroup(reservation, allReservations = [], { inclu
     totalPaid,
     totalDue,
     paymentStatus
+  };
+}
+
+/**
+ * Normalize dates like 'YYYY-MM-DD', '2026-12-07T...', or 'DD/MM/YYYY' -> 'YYYY-MM-DD'.
+ */
+export function normalizeIsoDateOnly(rawDate) {
+  if (!rawDate) return '';
+  const str = String(rawDate).trim();
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+
+  const dmyMatch = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return '';
+}
+
+/**
+ * Resolve accounting date ('YYYY-MM-DD') for a reservation based on Check-In vs Booked-On basis.
+ */
+export function getReservationAccountingDate(res, dateBasis = 'CHECK_IN') {
+  if (!res) return '';
+  if (dateBasis === 'BOOKED_ON') {
+    return (
+      normalizeIsoDateOnly(res.createdAt || res.created_at || res.bookedOn || res.booked_on) ||
+      normalizeIsoDateOnly(res.checkIn || res.check_in)
+    );
+  }
+  return (
+    normalizeIsoDateOnly(res.checkIn || res.check_in) ||
+    normalizeIsoDateOnly(res.createdAt || res.created_at || res.bookedOn || res.booked_on)
+  );
+}
+
+/**
+ * Format 'YYYY-MM' -> Full readable month name + year (e.g. '2026-12' -> 'December 2026').
+ */
+export function formatMonthLabel(monthKey) {
+  const m = String(monthKey || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return monthKey || 'Unknown Month';
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1));
+  return dt.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+/**
+ * Unified 5% GST calculator (2.5% CGST + 2.5% SGST).
+ */
+export function calculateGst5Breakdown(amount, { taxInclusive = true } = {}) {
+  const cleanAmt = Math.max(0, Number(amount) || 0);
+  if (taxInclusive) {
+    const taxable = Math.round(cleanAmt / 1.05);
+    const totalGst = Math.round(cleanAmt - taxable);
+    const cgst = Math.round(totalGst / 2);
+    const sgst = Math.max(0, totalGst - cgst);
+    return { taxable, cgst, sgst, totalGst, total: Math.round(cleanAmt) };
+  }
+  const taxable = Math.round(cleanAmt);
+  const cgst = Math.round(taxable * 0.025);
+  const sgst = Math.round(taxable * 0.025);
+  const totalGst = cgst + sgst;
+  return { taxable, cgst, sgst, totalGst, total: taxable + totalGst };
+}
+
+/**
+ * Summarize reservation revenue month-wise strictly from cached reservations (0 extra API calls).
+ * - Excludes CANCELLED / NO_SHOW bookings from active income/revenue
+ * - Tracks cancelled count & cancelled amount separately per month and in totals
+ * - Supports month filter ('YYYY-MM' | 'ALL') and From/To date-range filters
+ */
+export function summarizeRevenueByMonth(
+  reservations = [],
+  { dateBasis = 'CHECK_IN', selectedMonth = 'ALL', fromDate = '', toDate = '' } = {}
+) {
+  const list = Array.isArray(reservations) ? reservations : [];
+  const allMonthMap = new Map();
+  const filteredMonthMap = new Map();
+  const activeBookings = [];
+  const cancelledBookings = [];
+
+  const ensureBucket = (map, monthKey) => {
+    if (!map.has(monthKey)) {
+      map.set(monthKey, {
+        monthKey,
+        monthName: formatMonthLabel(monthKey),
+        activeCount: 0,
+        activeNights: 0,
+        grossRevenue: 0,
+        collectedAmount: 0,
+        pendingAmount: 0,
+        taxableTurnover: 0,
+        cgst25: 0,
+        sgst25: 0,
+        gst5Amount: 0,
+        cancelledCount: 0,
+        cancelledAmount: 0
+      });
+    }
+    return map.get(monthKey);
+  };
+
+  list.forEach((res) => {
+    if (!res) return;
+    const dateKey = getReservationAccountingDate(res, dateBasis);
+    const monthKey = dateKey ? dateKey.slice(0, 7) : 'Unknown';
+    if (monthKey !== 'Unknown') {
+      ensureBucket(allMonthMap, monthKey);
+    }
+
+    const amt = round2Currency(
+      res.amount !== undefined && res.amount !== null && !Number.isNaN(Number(res.amount))
+        ? Number(res.amount)
+        : Number(res.total || res.price || 0)
+    );
+    const rawPaid = res.paid !== undefined && res.paid !== null && !Number.isNaN(Number(res.paid))
+      ? Number(res.paid)
+      : Number(res.advance_paid || 0);
+    const stPay = String(res.payment || '').trim().toUpperCase();
+    const collected = rawPaid > 0 ? Math.min(amt, round2Currency(rawPaid)) : stPay === 'PAID' ? amt : 0;
+    const nights = Math.max(1, Number(res.nights) || 1);
+    const cancelled = isCancelledReservation(res);
+    const active = !cancelled && isActiveRevenueReservation(res);
+
+    if (monthKey !== 'Unknown') {
+      const allB = ensureBucket(allMonthMap, monthKey);
+      if (active) {
+        allB.activeCount += 1;
+        allB.activeNights += nights;
+        allB.grossRevenue = round2Currency(allB.grossRevenue + amt);
+        allB.collectedAmount = round2Currency(allB.collectedAmount + collected);
+        allB.pendingAmount = round2Currency(Math.max(0, allB.grossRevenue - allB.collectedAmount));
+        const gstInfo = calculateGst5Breakdown(amt, { taxInclusive: true });
+        allB.taxableTurnover += gstInfo.taxable;
+        allB.cgst25 += gstInfo.cgst;
+        allB.sgst25 += gstInfo.sgst;
+        allB.gst5Amount += gstInfo.totalGst;
+      } else if (cancelled) {
+        allB.cancelledCount += 1;
+        allB.cancelledAmount = round2Currency(allB.cancelledAmount + amt);
+      }
+    }
+
+    const matchesMonth = !selectedMonth || selectedMonth === 'ALL' || monthKey === selectedMonth;
+    const matchesFrom = !fromDate || (dateKey && dateKey >= fromDate);
+    const matchesTo = !toDate || (dateKey && dateKey <= toDate);
+
+    if (!matchesMonth || !matchesFrom || !matchesTo) return;
+
+    const bucket = ensureBucket(filteredMonthMap, monthKey);
+    if (active) {
+      bucket.activeCount += 1;
+      bucket.activeNights += nights;
+      bucket.grossRevenue = round2Currency(bucket.grossRevenue + amt);
+      bucket.collectedAmount = round2Currency(bucket.collectedAmount + collected);
+      bucket.pendingAmount = round2Currency(Math.max(0, bucket.grossRevenue - bucket.collectedAmount));
+      const gstInfo = calculateGst5Breakdown(amt, { taxInclusive: true });
+      bucket.taxableTurnover += gstInfo.taxable;
+      bucket.cgst25 += gstInfo.cgst;
+      bucket.sgst25 += gstInfo.sgst;
+      bucket.gst5Amount += gstInfo.totalGst;
+      activeBookings.push({
+        ...res,
+        accountingDate: dateKey,
+        monthKey,
+        monthName: bucket.monthName,
+        effectiveAmount: amt,
+        effectivePaid: collected,
+        effectivePending: round2Currency(Math.max(0, amt - collected))
+      });
+    } else if (cancelled) {
+      bucket.cancelledCount += 1;
+      bucket.cancelledAmount = round2Currency(bucket.cancelledAmount + amt);
+      cancelledBookings.push({
+        ...res,
+        accountingDate: dateKey,
+        monthKey,
+        monthName: bucket.monthName,
+        cancelledAmount: amt
+      });
+    }
+  });
+
+  const availableMonths = Array.from(allMonthMap.values())
+    .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+    .map((m) => ({ monthKey: m.monthKey, monthName: m.monthName }));
+
+  const monthlyBreakdown = Array.from(filteredMonthMap.values()).sort((a, b) =>
+    b.monthKey.localeCompare(a.monthKey)
+  );
+
+  const totals = monthlyBreakdown.reduce(
+    (acc, m) => ({
+      activeCount: acc.activeCount + m.activeCount,
+      activeNights: acc.activeNights + m.activeNights,
+      grossRevenue: round2Currency(acc.grossRevenue + m.grossRevenue),
+      collectedAmount: round2Currency(acc.collectedAmount + m.collectedAmount),
+      pendingAmount: round2Currency(acc.pendingAmount + m.pendingAmount),
+      taxableTurnover: acc.taxableTurnover + m.taxableTurnover,
+      cgst25: acc.cgst25 + m.cgst25,
+      sgst25: acc.sgst25 + m.sgst25,
+      gst5Amount: acc.gst5Amount + m.gst5Amount,
+      cancelledCount: acc.cancelledCount + m.cancelledCount,
+      cancelledAmount: round2Currency(acc.cancelledAmount + m.cancelledAmount)
+    }),
+    {
+      activeCount: 0,
+      activeNights: 0,
+      grossRevenue: 0,
+      collectedAmount: 0,
+      pendingAmount: 0,
+      taxableTurnover: 0,
+      cgst25: 0,
+      sgst25: 0,
+      gst5Amount: 0,
+      cancelledCount: 0,
+      cancelledAmount: 0
+    }
+  );
+
+  activeBookings.sort((a, b) => (b.accountingDate || '').localeCompare(a.accountingDate || ''));
+  cancelledBookings.sort((a, b) => (b.accountingDate || '').localeCompare(a.accountingDate || ''));
+
+  return {
+    availableMonths,
+    monthlyBreakdown,
+    activeBookings,
+    cancelledBookings,
+    totals
   };
 }

@@ -301,8 +301,8 @@ export default function BookingVoucher({
       ? 'PARTIALLY PAID'
       : 'PAYMENT PENDING';
 
-  // Optional GST breakdown (tax-inclusive display)
-  const taxableRoomRate = isGstEnabled ? Math.round((effectiveInvoiceAmount / 1.12) * 100) / 100 : effectiveInvoiceAmount;
+  // Optional GST breakdown (tax-inclusive display: 5% GST = 2.5% CGST + 2.5% SGST)
+  const taxableRoomRate = isGstEnabled ? Math.round((effectiveInvoiceAmount / 1.05) * 100) / 100 : effectiveInvoiceAmount;
   const gstAmount = isGstEnabled ? Math.round((effectiveInvoiceAmount - taxableRoomRate) * 100) / 100 : 0;
   const cgstAmount = isGstEnabled ? Math.round((gstAmount / 2) * 100) / 100 : 0;
   const sgstAmount = isGstEnabled ? Math.round((gstAmount / 2) * 100) / 100 : 0;
@@ -479,7 +479,7 @@ export default function BookingVoucher({
         <table class="totals-table">
           <tr>
             <td style="color:#64748b;">Room Accommodation (${roomsCountDisplay} ${roomsCountDisplay === 1 ? 'Room' : 'Rooms'}):</td>
-            <td style="text-align:right; font-weight:600;">${escapeHtml(selectedCurrency)} ${fmt(isGstEnabled ? Math.round((roomsTariffTotal / 1.12) * 100) / 100 : roomsTariffTotal)}</td>
+            <td style="text-align:right; font-weight:600;">${escapeHtml(selectedCurrency)} ${fmt(isGstEnabled ? Math.round((roomsTariffTotal / 1.05) * 100) / 100 : roomsTariffTotal)}</td>
           </tr>
           ${extraChargesTotal > 0 ? `
           <tr>
@@ -488,11 +488,11 @@ export default function BookingVoucher({
           </tr>` : ''}
           ${isGstEnabled ? `
           <tr>
-            <td style="color:#64748b;">CGST (6%):</td>
+            <td style="color:#64748b;">CGST (2.5%):</td>
             <td style="text-align:right;">${escapeHtml(selectedCurrency)} ${fmt(cgstAmount)}</td>
           </tr>
           <tr>
-            <td style="color:#64748b;">SGST (6%):</td>
+            <td style="color:#64748b;">SGST (2.5%):</td>
             <td style="text-align:right;">${escapeHtml(selectedCurrency)} ${fmt(sgstAmount)}</td>
           </tr>` : ''}
           <tr class="total-row">
@@ -606,9 +606,9 @@ export default function BookingVoucher({
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300'
             }`}
-            title="Optional GST (12%: 6% CGST + 6% SGST)"
+            title="Optional GST (5%: 2.5% CGST + 2.5% SGST)"
           >
-            <span>{isGstEnabled ? '✓ GST (12%) Added' : '+ Add GST (Optional)'}</span>
+            <span>{isGstEnabled ? '✓ GST (5%) Added' : '+ Add GST (5% Optional)'}</span>
           </button>
         </div>
 
@@ -915,7 +915,7 @@ export default function BookingVoucher({
           <div className="flex justify-between items-center px-3 py-1.5 text-slate-700">
             <span>Room Tariff ({roomsCountDisplay} {roomsCountDisplay === 1 ? 'Room' : 'Rooms'})</span>
             <span className="font-mono font-semibold">
-              {selectedCurrency} {fmt(isGstEnabled ? Math.round((roomsTariffTotal / 1.12) * 100) / 100 : roomsTariffTotal)}
+              {selectedCurrency} {fmt(isGstEnabled ? Math.round((roomsTariffTotal / 1.05) * 100) / 100 : roomsTariffTotal)}
             </span>
           </div>
 
@@ -931,13 +931,13 @@ export default function BookingVoucher({
           {isGstEnabled && (
             <>
               <div className="flex justify-between items-center px-3 py-1.5 text-slate-700">
-                <span>CGST (6%)</span>
+                <span>CGST (2.5%)</span>
                 <span className="font-mono font-semibold">
                   {selectedCurrency} {fmt(cgstAmount)}
                 </span>
               </div>
               <div className="flex justify-between items-center px-3 py-1.5 text-slate-700">
-                <span>SGST (6%)</span>
+                <span>SGST (2.5%)</span>
                 <span className="font-mono font-semibold">
                   {selectedCurrency} {fmt(sgstAmount)}
                 </span>

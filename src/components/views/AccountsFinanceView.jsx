@@ -27,7 +27,8 @@ import {
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { cachedQuery, invalidateCache } from '../../lib/queryCache';
-import { isActiveRevenueReservation, isBookingComSource } from '../../utils/bookingHelpers';
+import { isActiveRevenueReservation, isBookingComSource, calculateGst5Breakdown, normalizeIsoDateOnly, getReservationAccountingDate } from '../../utils/bookingHelpers';
+import MonthlyRevenueBreakdownCard from '../common/MonthlyRevenueBreakdownCard';
 
 const INVOICE_PAGE_SIZE = 25;
 
@@ -52,6 +53,10 @@ export default function AccountsFinanceView() {
   const [activeTab, setActiveTab] = useState(() => resolveTab(contextActiveTab));
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [selectedMonth, setSelectedMonth] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [dateBasis, setDateBasis] = useState('CHECK_IN');
   const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
@@ -110,7 +115,11 @@ export default function AccountsFinanceView() {
       const guestPhone = r.phone || r.guestPhone || r.guest?.phone || '—';
       const guestRoom = String(r.room_number || r.room || '101').replace(/Room\s*/i, '');
       const paymentMode = r.payment_mode || r.paymentMode || r.paymentMethod || 'UPI';
-      const invDate = r.check_in || r.checkIn || r.checkInDate || new Date().toLocaleDateString('en-GB');
+      const cIn = normalizeIsoDateOnly(r.check_in || r.checkIn || r.checkInDate);
+      const cOut = normalizeIsoDateOnly(r.check_out || r.checkOut || r.checkOutDate);
+      const bookedIso = normalizeIsoDateOnly(r.createdAt || r.created_at || r.bookedOn || r.booked_on);
+      const accountingIso = getReservationAccountingDate(r, dateBasis) || cIn || bookedIso;
+      const gst5 = calculateGst5Breakdown(total, { taxInclusive: true });
 
       return {
         id: `INV-${String(r.id).replace(/\D/g, '').slice(-4) || String(r.id).slice(-4)}`,
@@ -120,30 +129,62 @@ export default function AccountsFinanceView() {
         room: guestRoom,
         category: 'Room Stay Accommodation',
         sacCode: '9963',
-        subtotal: Math.round(total / 1.12),
-        cgst: Math.round((total / 1.12) * 0.06),
-        sgst: Math.round((total / 1.12) * 0.06),
+        subtotal: gst5.taxable,
+        cgst: gst5.cgst,
+        sgst: gst5.sgst,
         total,
         paid,
         due: Math.max(0, total - paid),
         paymentMode: paymentMode,
         source: r.source || 'Direct',
         status: isSettled ? 'PAID' : (paid > 0 ? 'PARTIAL' : 'PENDING'),
-        date: invDate
+        date: accountingIso || cIn || new Date().toLocaleDateString('en-GB'),
+        isoDate: accountingIso,
+        bookedDate: bookedIso,
+        stayRange: cIn && cOut ? `${cIn} → ${cOut}` : (cIn || '')
       };
     });
 
-    return [...customInvoices, ...reservationInvoices];
-  }, [reservations, customInvoices]);
+    const normalizedCustom = customInvoices.map(c => ({
+      ...c,
+      isoDate: normalizeIsoDateOnly(c.date)
+    }));
 
-  // Compute Financial Totals
-  const totalBilled = allInvoices.reduce((sum, i) => sum + (i.total || 0), 0);
-  const totalCollected = allInvoices.reduce((sum, i) => sum + (i.paid || 0), 0);
-  const totalReceivables = allInvoices.reduce((sum, i) => sum + (i.due || 0), 0);
-  const totalExpenses = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+    return [...normalizedCustom, ...reservationInvoices].sort((a, b) =>
+      String(b.isoDate || '').localeCompare(String(a.isoDate || ''))
+    );
+  }, [reservations, customInvoices, dateBasis]);
+
+  // Apply Month & Custom Date Range Filters across Invoices & Expenses (0 extra API calls)
+  const matchesDateAndMonthFilter = (isoDateStr) => {
+    const clean = normalizeIsoDateOnly(isoDateStr);
+    if (selectedMonth && selectedMonth !== 'ALL') {
+      if (!clean || !clean.startsWith(selectedMonth)) return false;
+    }
+    if (fromDate && (!clean || clean < fromDate)) return false;
+    if (toDate && (!clean || clean > toDate)) return false;
+    return true;
+  };
+
+  const dateFilteredInvoices = useMemo(
+    () => allInvoices.filter(inv => matchesDateAndMonthFilter(inv.isoDate || inv.date)),
+    [allInvoices, selectedMonth, fromDate, toDate]
+  );
+
+  const dateFilteredExpenses = useMemo(
+    () =>
+      expenses.filter(exp => matchesDateAndMonthFilter(exp.isoDate || exp.date)),
+    [expenses, selectedMonth, fromDate, toDate]
+  );
+
+  // Compute Financial Totals (strictly scoped to active Month / Date filters, excluding cancelled)
+  const totalBilled = dateFilteredInvoices.reduce((sum, i) => sum + (i.total || 0), 0);
+  const totalCollected = dateFilteredInvoices.reduce((sum, i) => sum + (i.paid || 0), 0);
+  const totalReceivables = dateFilteredInvoices.reduce((sum, i) => sum + (i.due || 0), 0);
+  const totalExpenses = dateFilteredExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
   const netDailyProfit = totalCollected - totalExpenses;
 
-  // GST Calculation Breakdown
+  // Unified 5% GST Calculation Breakdown (2.5% CGST + 2.5% SGST across all categories)
   const gstBreakdown = useMemo(() => {
     let roomTaxable = 0;
     let roomCGST = 0;
@@ -157,24 +198,29 @@ export default function AccountsFinanceView() {
     let banquetCGST = 0;
     let banquetSGST = 0;
 
-    allInvoices.forEach(inv => {
+    dateFilteredInvoices.forEach(inv => {
+      const gst5 = calculateGst5Breakdown(inv.total, { taxInclusive: true });
+      const subVal = inv.subtotal || gst5.taxable;
+      const cVal = inv.cgst !== undefined ? inv.cgst : gst5.cgst;
+      const sVal = inv.sgst !== undefined ? inv.sgst : gst5.sgst;
+
       if (inv.category === 'Room Stay Accommodation') {
-        roomTaxable += inv.subtotal || Math.round(inv.total / 1.12);
-        roomCGST += inv.cgst || Math.round((inv.total / 1.12) * 0.06);
-        roomSGST += inv.sgst || Math.round((inv.total / 1.12) * 0.06);
+        roomTaxable += subVal;
+        roomCGST += cVal;
+        roomSGST += sVal;
       } else if (inv.category === 'Restaurant & F&B Dining') {
-        fnbTaxable += inv.subtotal || Math.round(inv.total / 1.05);
-        fnbCGST += Math.round((inv.total / 1.05) * 0.025);
-        fnbSGST += Math.round((inv.total / 1.05) * 0.025);
+        fnbTaxable += subVal;
+        fnbCGST += cVal;
+        fnbSGST += sVal;
       } else {
-        banquetTaxable += inv.subtotal || Math.round(inv.total / 1.18);
-        banquetCGST += Math.round((inv.total / 1.18) * 0.09);
-        banquetSGST += Math.round((inv.total / 1.18) * 0.09);
+        banquetTaxable += subVal;
+        banquetCGST += cVal;
+        banquetSGST += sVal;
       }
     });
 
     const totalOutputGst = roomCGST + roomSGST + fnbCGST + fnbSGST + banquetCGST + banquetSGST;
-    const inputTaxCredit = Math.round(totalExpenses * 0.12);
+    const inputTaxCredit = Math.round(totalExpenses * 0.05);
     const netGstPayable = Math.max(0, totalOutputGst - inputTaxCredit);
 
     return {
@@ -191,7 +237,7 @@ export default function AccountsFinanceView() {
       inputTaxCredit,
       netGstPayable
     };
-  }, [allInvoices, totalExpenses]);
+  }, [dateFilteredInvoices, totalExpenses]);
 
   // Load from Supabase on mount / hotel change (strictly tenant-isolated)
   useEffect(() => {
@@ -290,8 +336,8 @@ export default function AccountsFinanceView() {
     if (!invClientName) return;
 
     const sub = Number(invSubtotal) || 0;
-    const cgst = Math.round(sub * 0.06);
-    const sgst = Math.round(sub * 0.06);
+    const cgst = Math.round(sub * 0.025);
+    const sgst = Math.round(sub * 0.025);
     const total = sub + cgst + sgst;
     const paid = invStatus === 'PAID' ? total : 0;
 
@@ -416,16 +462,17 @@ export default function AccountsFinanceView() {
     showNotification(`Invoice #${inv.id} settled in full.`);
   };
 
-  // Filter & Paginate Invoices
+  // Filter & Paginate Invoices (scoped to selected Month / Date filters + Search + Payment Status)
   const filteredInvoices = useMemo(() => {
-    return allInvoices.filter(inv => {
+    return dateFilteredInvoices.filter(inv => {
       const matchSearch = String(inv.clientName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
         String(inv.id || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        String(inv.clientPhone || '').toLowerCase().includes(searchQuery.toLowerCase());
+        String(inv.clientPhone || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        String(inv.refId || '').toLowerCase().includes(searchQuery.toLowerCase());
       const matchStatus = statusFilter === 'ALL' || inv.status === statusFilter;
       return matchSearch && matchStatus;
     });
-  }, [allInvoices, searchQuery, statusFilter]);
+  }, [dateFilteredInvoices, searchQuery, statusFilter]);
 
   const totalInvoicePages = Math.max(1, Math.ceil(filteredInvoices.length / INVOICE_PAGE_SIZE));
   const safePage = Math.min(currentPage, totalInvoicePages);
@@ -556,6 +603,21 @@ export default function AccountsFinanceView() {
                     </div>
                   </div>
 
+                  {/* Month-Wise Income Breakdown, Cancelled Bookings Register & Shared Date Filters */}
+                  <MonthlyRevenueBreakdownCard
+                    reservations={reservations}
+                    title="Month-Wise Income & Cancelled Register"
+                    subtitle="Select any Month Name or From/To Dates below to filter Cash Book Invoices, Expenses, and 5% GST Reports"
+                    selectedMonth={selectedMonth}
+                    onSelectMonth={(m) => { setSelectedMonth(m); setCurrentPage(1); }}
+                    fromDate={fromDate}
+                    onFromDateChange={(d) => { setFromDate(d); setCurrentPage(1); }}
+                    toDate={toDate}
+                    onToDateChange={(d) => { setToDate(d); setCurrentPage(1); }}
+                    dateBasis={dateBasis}
+                    onDateBasisChange={(b) => { setDateBasis(b); setCurrentPage(1); }}
+                  />
+
                   {/* 3. Navigation Sub-Tabs */}
                     <div className="bg-white rounded-2xl p-1.5 border border-slate-200/90 shadow-sm flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -567,7 +629,7 @@ export default function AccountsFinanceView() {
                             }`}
                         >
                           <Receipt className="w-4 h-4" />
-                          <span>Cash Book & Invoices ({allInvoices.length})</span>
+                          <span>Cash Book & Invoices ({dateFilteredInvoices.length})</span>
                         </button>
 
                         <button
@@ -578,7 +640,7 @@ export default function AccountsFinanceView() {
                             }`}
                         >
                           <Wallet className="w-4 h-4" />
-                          <span>General Ledger & Expenses ({expenses.length})</span>
+                          <span>General Ledger & Expenses ({dateFilteredExpenses.length})</span>
                         </button>
 
                         <button
@@ -631,7 +693,7 @@ export default function AccountsFinanceView() {
                           </div>
 
                           <div className="text-xs font-semibold text-slate-500">
-                            Showing {filteredInvoices.length} of {allInvoices.length} invoices
+                            Showing {filteredInvoices.length} of {dateFilteredInvoices.length} active invoices (Cancelled excluded)
                           </div>
                         </div>
 
@@ -658,12 +720,13 @@ export default function AccountsFinanceView() {
                                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
                                   <tr>
                                     <th className="py-3.5 px-4">Invoice #</th>
+                                    <th className="py-3.5 px-4">Date / Stay</th>
                                     <th className="py-3.5 px-4">Client / Guest</th>
                                     <th className="py-3.5 px-4">Particulars</th>
                                     <th className="py-3.5 px-4">SAC Code</th>
                                     <th className="py-3.5 px-4">Subtotal</th>
-                                    <th className="py-3.5 px-4">CGST (6%)</th>
-                                    <th className="py-3.5 px-4">SGST (6%)</th>
+                                    <th className="py-3.5 px-4">CGST (2.5%)</th>
+                                    <th className="py-3.5 px-4">SGST (2.5%)</th>
                                     <th className="py-3.5 px-4">Total Amount</th>
                                     <th className="py-3.5 px-4">Paid Mode</th>
                                     <th className="py-3.5 px-4">Status</th>
@@ -674,6 +737,12 @@ export default function AccountsFinanceView() {
                                   {paginatedInvoices.map(inv => (
                                     <tr key={inv.id} className="hover:bg-slate-50/60 transition">
                                       <td className="py-3.5 px-4 font-mono font-bold text-emerald-950">{inv.id}</td>
+                                      <td className="py-3.5 px-4 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                                        <span className="font-bold text-slate-900">{inv.isoDate || inv.date}</span>
+                                        {inv.stayRange && (
+                                          <span className="block text-[10px] text-slate-400">{inv.stayRange}</span>
+                                        )}
+                                      </td>
                                       <td className="py-3.5 px-4 font-bold text-slate-900">
                                         {inv.clientName}
                                         {inv.room && <span className="block text-[10px] text-sky-700 font-normal">Room {inv.room}</span>}
@@ -800,7 +869,7 @@ export default function AccountsFinanceView() {
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
-                                  {expenses.map(e => (
+                                  {dateFilteredExpenses.map(e => (
                                     <tr key={e.id} className="hover:bg-slate-50/60 transition">
                                       <td className="py-3.5 px-4 font-mono font-bold text-slate-900">{e.id}</td>
                                       <td className="py-3.5 px-4 font-bold text-slate-900">{e.payee}</td>
@@ -873,7 +942,7 @@ export default function AccountsFinanceView() {
                             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
                               <div className="flex justify-between items-center">
                                 <span className="font-bold text-slate-900 text-sm">SAC 9963: Hotel Rooms</span>
-                                <span className="text-[10px] font-bold px-2 py-0.5 bg-sky-100 text-sky-800 rounded">12% GST</span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 bg-sky-100 text-sky-800 rounded">5% GST</span>
                               </div>
                               <div className="text-xs text-slate-600 space-y-1 pt-1">
                                 <div className="flex justify-between">
@@ -881,11 +950,11 @@ export default function AccountsFinanceView() {
                                   <span className="font-mono font-semibold">₹{gstBreakdown.roomTaxable.toLocaleString()}</span>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span>CGST (6%):</span>
+                                  <span>CGST (2.5%):</span>
                                   <span className="font-mono font-semibold">₹{gstBreakdown.roomCGST.toLocaleString()}</span>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span>SGST (6%):</span>
+                                  <span>SGST (2.5%):</span>
                                   <span className="font-mono font-semibold">₹{gstBreakdown.roomSGST.toLocaleString()}</span>
                                 </div>
                               </div>
@@ -915,7 +984,7 @@ export default function AccountsFinanceView() {
                             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
                               <div className="flex justify-between items-center">
                                 <span className="font-bold text-slate-900 text-sm">SAC 9985: Banquets & Events</span>
-                                <span className="text-[10px] font-bold px-2 py-0.5 bg-purple-100 text-purple-800 rounded">18% GST</span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 bg-purple-100 text-purple-800 rounded">5% GST</span>
                               </div>
                               <div className="text-xs text-slate-600 space-y-1 pt-1">
                                 <div className="flex justify-between">
@@ -923,11 +992,11 @@ export default function AccountsFinanceView() {
                                   <span className="font-mono font-semibold">₹{gstBreakdown.banquetTaxable.toLocaleString()}</span>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span>CGST (9%):</span>
+                                  <span>CGST (2.5%):</span>
                                   <span className="font-mono font-semibold">₹{gstBreakdown.banquetCGST.toLocaleString()}</span>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span>SGST (9%):</span>
+                                  <span>SGST (2.5%):</span>
                                   <span className="font-mono font-semibold">₹{gstBreakdown.banquetSGST.toLocaleString()}</span>
                                 </div>
                               </div>
@@ -937,7 +1006,7 @@ export default function AccountsFinanceView() {
                           <div className="p-4 bg-emerald-50/60 rounded-2xl border border-emerald-100 text-xs flex flex-col sm:flex-row justify-between items-center gap-3">
                             <div>
                               <span className="font-bold text-emerald-950 block">Input Tax Credit (ITC) Offset</span>
-                              <span className="text-emerald-800">12% GST credit claimed from vendor expenses and laundry invoices: ₹{gstBreakdown.inputTaxCredit.toLocaleString()}</span>
+                              <span className="text-emerald-800">5% GST credit claimed from vendor expenses and laundry invoices: ₹{gstBreakdown.inputTaxCredit.toLocaleString()}</span>
                             </div>
                             <button
                               onClick={() => window.print()}
@@ -1017,16 +1086,16 @@ export default function AccountsFinanceView() {
 
                             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 text-xs space-y-1">
                               <div className="flex justify-between">
-                                <span>CGST (6%):</span>
-                                <span className="font-mono">₹{Math.round(Number(invSubtotal) * 0.06)}</span>
+                                <span>CGST (2.5%):</span>
+                                <span className="font-mono">₹{Math.round(Number(invSubtotal) * 0.025)}</span>
                               </div>
                               <div className="flex justify-between">
-                                <span>SGST (6%):</span>
-                                <span className="font-mono">₹{Math.round(Number(invSubtotal) * 0.06)}</span>
+                                <span>SGST (2.5%):</span>
+                                <span className="font-mono">₹{Math.round(Number(invSubtotal) * 0.025)}</span>
                               </div>
                               <div className="flex justify-between font-bold text-slate-900 border-t border-slate-200 pt-1 mt-1">
                                 <span>Total Payable:</span>
-                                <span className="font-mono">₹{Math.round(Number(invSubtotal) * 1.12)}</span>
+                                <span className="font-mono">₹{Math.round(Number(invSubtotal) * 1.05)}</span>
                               </div>
                             </div>
 
@@ -1211,11 +1280,11 @@ export default function AccountsFinanceView() {
                                 <span className="font-mono font-bold">₹{selectedInvoiceForPrint.subtotal.toLocaleString()}</span>
                               </div>
                               <div className="flex justify-between py-1 text-slate-500">
-                                <span>Central GST (CGST @ 6%):</span>
+                                <span>Central GST (CGST @ 2.5%):</span>
                                 <span className="font-mono">₹{selectedInvoiceForPrint.cgst.toLocaleString()}</span>
                               </div>
                               <div className="flex justify-between py-1 text-slate-500">
-                                <span>State GST (SGST @ 6%):</span>
+                                <span>State GST (SGST @ 2.5%):</span>
                                 <span className="font-mono">₹{selectedInvoiceForPrint.sgst.toLocaleString()}</span>
                               </div>
                               <div className="flex justify-between py-2 border-t border-slate-200 font-black text-sm text-slate-900">

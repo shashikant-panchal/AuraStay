@@ -142,15 +142,47 @@ function round2(n: number): number {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
+const INVALID_NAME_TOKEN_RE = /^(null|undefined|nil|nan|none|n\/a|na|unknown|-+)$/i;
+
+function sanitizeGuestName(raw: any): string {
+  if (raw === null || raw === undefined) return "";
+  const cleanedTokens = String(raw)
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t && !INVALID_NAME_TOKEN_RE.test(t));
+  return cleanedTokens.join(" ").trim();
+}
+
+function extractXmlGuestName(rawXmlPayload: any): string {
+  if (typeof rawXmlPayload !== "string" || !rawXmlPayload.includes("<")) return "";
+  const given = rawXmlPayload.match(/<GivenName>([^<]+)<\/GivenName>/i)?.[1] || "";
+  const surname = rawXmlPayload.match(/<Surname>([^<]+)<\/Surname>/i)?.[1] || "";
+  return sanitizeGuestName([given, surname].filter(Boolean).join(" "));
+}
+
+function extractRequestGuestName(specialRequests: any): string {
+  if (!specialRequests) return "";
+  const str = typeof specialRequests === "string" ? specialRequests : JSON.stringify(specialRequests);
+  const m = str.match(/(?:Primary traveler|Guest Name|Guest)\s*:\s*([^;\n|",}]+)/i);
+  return sanitizeGuestName(m?.[1] || "");
+}
+
 function extractRoomGuestName(rm: any, fallbackGuestName: string): string {
-  if (!rm || typeof rm !== "object") return fallbackGuestName;
-  if (typeof rm.guestName === "string" && rm.guestName.trim()) return rm.guestName.trim();
-  if (typeof rm.guest === "string" && rm.guest.trim()) return rm.guest.trim();
-  if (rm.guest && typeof rm.guest === "object") {
-    const combined = [rm.guest.firstName, rm.guest.lastName].filter(Boolean).join(" ").trim();
-    if (combined) return combined;
+  if (!rm || typeof rm !== "object") return sanitizeGuestName(fallbackGuestName) || fallbackGuestName;
+  const fromGuestName = sanitizeGuestName(rm.guestName);
+  if (fromGuestName) return fromGuestName;
+  if (typeof rm.guest === "string") {
+    const fromGuestStr = sanitizeGuestName(rm.guest);
+    if (fromGuestStr) return fromGuestStr;
   }
-  return fallbackGuestName;
+  if (rm.guest && typeof rm.guest === "object") {
+    const combined = sanitizeGuestName([rm.guest.firstName, rm.guest.lastName].filter(Boolean).join(" "));
+    if (combined) return combined;
+    const objFull = sanitizeGuestName(rm.guest.fullName || rm.guest.name || rm.guest.guestName);
+    if (objFull) return objFull;
+  }
+  return sanitizeGuestName(fallbackGuestName) || fallbackGuestName;
 }
 
 function computeRawRoomPrice(rm: any): number {
@@ -385,10 +417,20 @@ serve(async (req: Request) => {
     // -------------------------------------------------------------
     // ACTION: BOOK or MODIFY (Atomic multi-room allocation + advisory lock)
     // -------------------------------------------------------------
+    const specialRequests =
+      typeof payload.specialRequests === "string"
+        ? payload.specialRequests
+        : payload.specialRequests
+        ? JSON.stringify(payload.specialRequests)
+        : "";
+
     const guest = payload.guest || {};
     const primaryGuestName =
-      [guest.firstName, guest.lastName].filter(Boolean).join(" ").trim() ||
+      sanitizeGuestName([guest.firstName, guest.lastName].filter(Boolean).join(" ")) ||
+      sanitizeGuestName(guest.fullName || guest.name || guest.guestName) ||
       extractRoomGuestName(payload.rooms?.[0], "") ||
+      extractXmlGuestName(payload.payload) ||
+      extractRequestGuestName(specialRequests) ||
       `Guest (${channel})`;
 
     // Use IST (Asia/Kolkata) hotel business date so upcoming future OTA bookings never lock rooms early
@@ -403,13 +445,6 @@ serve(async (req: Request) => {
     const totalAmount = round2(Number(payload.amount?.amountAfterTax) || Number(payload.amount?.amountBeforeTax) || 0);
     const totalPaid = isPayAtHotel ? 0 : totalAmount;
     const totalCommission = round2(Number(payload.amount?.commission) || 0);
-
-    const specialRequests =
-      typeof payload.specialRequests === "string"
-        ? payload.specialRequests
-        : payload.specialRequests
-        ? JSON.stringify(payload.specialRequests)
-        : "";
 
     const units = expandAiosellRoomUnits(payload, primaryGuestName);
     const amountShares = splitTotalByWeights(totalAmount, units);

@@ -163,9 +163,9 @@ const REPORTS_CATALOG = [
     iconBg: 'bg-emerald-50 text-emerald-700 border-emerald-100',
     data: [
       { metric: 'Total Taxable Room Revenue', value: '₹0.00', status: 'Taxable' },
-      { metric: 'CGST Collected (6% / 9%)', value: '₹0.00', status: 'Accrued' },
-      { metric: 'SGST Collected (6% / 9%)', value: '₹0.00', status: 'Accrued' },
-      { metric: 'Total GST Liability (GSTR-1)', value: '₹0.00', status: 'Ready to File' }
+      { metric: 'CGST Collected (2.5%)', value: '₹0.00', status: 'Accrued' },
+      { metric: 'SGST Collected (2.5%)', value: '₹0.00', status: 'Accrued' },
+      { metric: 'Total GST Liability (GSTR-1 @ 5%)', value: '₹0.00', status: 'Ready to File' }
     ]
   },
   {

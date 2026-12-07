@@ -242,8 +242,8 @@ export default function NightAuditModal({ isOpen, onClose }) {
                   <span className="font-mono font-bold text-emerald-700 text-sm">₹{totalTariffPosting.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between items-center text-xs border-t border-slate-200 pt-2">
-                  <span className="text-slate-600 font-medium">Blended GST (12%):</span>
-                  <span className="font-mono font-bold text-slate-900">₹{Math.round(totalTariffPosting * 0.12).toLocaleString('en-IN')}</span>
+                  <span className="text-slate-600 font-medium">GST (5%):</span>
+                  <span className="font-mono font-bold text-slate-900">₹{Math.round(totalTariffPosting * 0.05).toLocaleString('en-IN')}</span>
                 </div>
               </div>
             </div>
